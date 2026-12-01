@@ -21,6 +21,7 @@
   --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-size-body: 16px;
   --font-size-small: 0.875rem;
+  --font-size-chart: 0.75rem;   /* axis labels inside the KL chart */
   --font-size-heading: 1rem;
   --font-size-title: 1.6rem;
   --font-weight-strong: 600;
@@ -50,6 +51,7 @@
   --sidebar-width: 264px;
   /* Side of the square plot: as large as fits under the heading without scrolling. */
   --plot-size: min(720px, max(280px, calc(100vh - 230px)));
+  --kl-chart-height: 120px;
   --swatch-size: 12px;
   --tooltip-offset: 14px;       /* gap between the mouse and the tooltip */
 }
@@ -177,6 +179,18 @@ body {
 .readout-value {
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+
+/* KL divergence against iteration, drawn by src/klChart.js. The chart reads
+   its colors from the custom properties above and its text font from this
+   rule's font-size (and the inherited font-family). */
+.kl-chart {
+  display: block;
+  flex: none;                   /* with width 100%: a line of its own under the readouts */
+  width: 100%;
+  height: var(--kl-chart-height);
+  margin-top: var(--space-2);
+  font-size: var(--font-size-chart);
 }
 
 

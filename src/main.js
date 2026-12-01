@@ -8,6 +8,7 @@
 // properties: --swatch-color, --tooltip-x, --tooltip-y.
 
 import { createRenderer } from './renderer.js';
+import { createKlChart } from './klChart.js';
 
 /**********************************************
  *                 Settings                   *
@@ -23,6 +24,10 @@ const SLIDERS = [
 ];
 
 const ITERATIONS = 1000;
+// The iteration at which step() in tsne.js drops exaggeration from 12 to 1.
+// It is step()'s exaggerationIters default, so it must match tsne.js.
+const EXAGGERATION_ITERS = 250;
+const KL_EVERY = 25;            // the worker sends a new KL value this often; must match worker.js
 const SEED = 42;
 const RESTART_DELAY_MS = 300;   // wait this long after the last slider movement before restarting
 
@@ -37,6 +42,9 @@ const STATUS_TEXT = {
 };
 const RUNNING_PHASES = ['neighbors', 'optimizing', 'scoring'];
 
+// The dashed vertical line on the KL chart, and the text beside it.
+const KL_CHART_MARKER = { iter: EXAGGERATION_ITERS, label: 'early exaggeration ends' };
+
 /**********************************************
  *      Every DOM lookup, in one place        *
  **********************************************/
@@ -48,6 +56,7 @@ const dom = {
   iteration: document.querySelector('.iteration-value'),
   kl: document.querySelector('.kl-value'),
   trust: document.querySelector('.trust-value'),
+  klChart: document.querySelector('.kl-chart'),
   sliderList: document.querySelector('.slider-list'),
   pauseButton: document.querySelector('.pause-button'),
   restartButton: document.querySelector('.restart-button'),
@@ -60,6 +69,7 @@ const dom = {
  **********************************************/
 
 let renderer = null;
+let klChart = null;           // the KL-over-time chart in the status panel
 let worker = null;
 let meta = null;              // contents of data/meta.json
 let runId = 0;                // id of the run the page currently wants
@@ -72,8 +82,10 @@ init().catch(showError);
 async function init() {
   renderer = createRenderer(dom.canvas);            // throws if WebGL is unavailable
   renderer.enableInteraction({ onHover: showTooltip });
-  window.addEventListener('resize', () => renderer.resize());
+  klChart = createKlChart(dom.klChart, { iterations: ITERATIONS, marker: KL_CHART_MARKER });
+  window.addEventListener('resize', () => { renderer.resize(); klChart.resize(); });
   new ResizeObserver(() => renderer.resize()).observe(dom.canvas);   // layout changes without a window resize
+  new ResizeObserver(() => klChart.resize()).observe(dom.klChart);
 
   buildSliders();
 
@@ -157,6 +169,7 @@ function start() {
   dom.iteration.textContent = '–';
   dom.kl.textContent = '–';
   dom.trust.textContent = '–';
+  klChart.reset();                // a new run: an empty chart
   renderer.setAutoFit(true);      // a new run: follow the data until the user takes over
   worker.postMessage({ type: 'start', runId, iterations: ITERATIONS, seed: SEED, ...sliderValues() });
 }
@@ -179,7 +192,12 @@ function onWorkerMessage({ data: message }) {
       if (renderer.getView().autoFit) renderer.fitToData();
       renderer.draw();
       dom.iteration.textContent = `${message.iter} / ${ITERATIONS}`;
-      if (message.kl !== null) dom.kl.textContent = message.kl.toFixed(3);
+      if (message.kl !== null) {
+        dom.kl.textContent = message.kl.toFixed(3);
+        // The worker repeats the last KL on the frames in between, so only
+        // these frames carry a new value: one chart point for each.
+        if (message.iter % KL_EVERY === 0 || message.iter === ITERATIONS) klChart.add(message.iter, message.kl);
+      }
       break;
     case 'metrics':
       dom.trust.textContent = `${message.trustworthiness.toFixed(3)} (k = ${message.k})`;
