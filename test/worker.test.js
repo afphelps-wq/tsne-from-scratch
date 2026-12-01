@@ -380,8 +380,9 @@ test('lateExaggeration 1, or left out, is exactly the run it always was, also pa
 });
 
 test('lateExaggeration 4 leaves the first 250 iterations alone, then is plain t-SNE on 4 x P', { timeout: 30000 }, async () => {
-  const plain = await framesOf(startMsg(42, { iterations: 300 }));
-  const tight = await framesOf(startMsg(43, { iterations: 300, lateExaggeration: 4 }));
+  // 500 iterations: 250 early ones, then 250 for the setting to act on.
+  const plain = await framesOf(startMsg(42, { iterations: 500 }));
+  const tight = await framesOf(startMsg(43, { iterations: 500, lateExaggeration: 4 }));
 
   // Frame k is the layout after k iterations. Iterations 1..250 are the early
   // phase in both runs; iteration 251 is the first one the setting can change.
@@ -396,11 +397,13 @@ test('lateExaggeration 4 leaves the first 250 iterations alone, then is plain t-
   const P4 = P.map((row) => row.map((p) => 4 * p));
   const state = { Y: initY(N, 7), update: new Float64Array(2 * N), gains: new Float64Array(2 * N).fill(1), iter: 0 };
   while (state.iter < 250) step(P, state);
-  while (state.iter < 300) step(P4, state);
+  while (state.iter < 500) step(P4, state);
   assert.deepEqual(tight.at(-1).positions, new Float32Array(state.Y));
 
   // KL is still measured against plain P, not 4 x P. The exaggerated layout
-  // is no longer minimizing that, so its KL ends up higher.
+  // is no longer minimizing that, so its KL ends up higher. (Compared after
+  // 250 late iterations: in the first few dozen, both runs are still settling
+  // from early exaggeration and either can be ahead.)
   const { num, Z } = computeQ(state.Y);
   assert.equal(tight.at(-1).kl, klDivergence(P, num, Z));
   assert.ok(tight.at(-1).kl > plain.at(-1).kl, `KL ${tight.at(-1).kl} should be above the plain run's ${plain.at(-1).kl}`);
