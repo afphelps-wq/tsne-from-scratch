@@ -426,7 +426,10 @@ body {
 /* ==========================================================================
    Tooltip. It follows the mouse: main.js sets --tooltip-x and --tooltip-y
    (the mouse position in pixels) and adds .is-flipped on the right half of
-   the window so the tooltip never runs off the edge.
+   the window, which puts the tooltip to the left of the mouse. clamp() then
+   keeps it between the window's left edge (0) and the place where its right
+   side touches the window's right edge (100vw - 100%, its own width), so a
+   long text in a narrow window is never cut off.
    ========================================================================== */
 .tooltip {
   position: fixed;
@@ -442,14 +445,14 @@ body {
   white-space: nowrap;
   pointer-events: none;         /* never gets between the mouse and the plot */
   transform: translate(
-    calc(var(--tooltip-x) + var(--tooltip-offset)),
+    clamp(0px, calc(var(--tooltip-x) + var(--tooltip-offset)), calc(100vw - 100%)),
     calc(var(--tooltip-y) + var(--tooltip-offset))
   );
 }
 
 .tooltip.is-flipped {
   transform: translate(
-    calc(var(--tooltip-x) - 100% - var(--tooltip-offset)),
+    clamp(0px, calc(var(--tooltip-x) - 100% - var(--tooltip-offset)), calc(100vw - 100%)),
     calc(var(--tooltip-y) + var(--tooltip-offset))
   );
 }
