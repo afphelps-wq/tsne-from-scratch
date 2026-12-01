@@ -4,11 +4,50 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>t-SNE from scratch</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <h1>t-SNE from scratch</h1>
-  <p>Placeholder. The live embedding will render here.</p>
-  <canvas id="plot" width="600" height="600"></canvas>
-  <script type="module" src="./src/main.js"></script>
+  <main class="page">
+    <header>
+      <h1 class="page-title">t-SNE from scratch</h1>
+      <p class="page-intro">Each dot is one blood cell, described by 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.</p>
+    </header>
+
+    <p class="error-banner is-hidden" role="alert"></p>
+
+    <!-- One grid. The four panels are placed by name in style.css (grid-template-areas). -->
+    <div class="layout">
+      <section class="status-panel" aria-label="Progress">
+        <p class="status-text" role="status">Loading data...</p>
+        <dl class="readouts">
+          <div class="readout"><dt class="readout-label">Iteration</dt><dd class="readout-value iteration-value">–</dd></div>
+          <div class="readout"><dt class="readout-label">KL divergence</dt><dd class="readout-value kl-value">–</dd></div>
+          <div class="readout"><dt class="readout-label">Trustworthiness</dt><dd class="readout-value trust-value">–</dd></div>
+        </dl>
+      </section>
+
+      <section class="plot-panel" aria-label="Plot">
+        <canvas class="plot-canvas" role="img" aria-label="Animated t-SNE plot of the cells, colored by cell type"></canvas>
+        <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for its cell type.</p>
+      </section>
+
+      <section class="controls-panel" aria-label="Controls">
+        <div class="slider-list"><!-- built by main.js from its SLIDERS list --></div>
+        <div class="button-row">
+          <button class="button pause-button" type="button" disabled>Pause</button>
+          <button class="button restart-button" type="button" disabled>Restart</button>
+        </div>
+      </section>
+
+      <section class="legend-panel">
+        <h2 class="panel-title">Cell types</h2>
+        <ul class="legend-list"><!-- built by main.js from data/meta.json --></ul>
+      </section>
+    </div>
+  </main>
+
+  <p class="tooltip is-hidden" role="tooltip"></p>
+
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>
