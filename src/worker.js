@@ -14,12 +14,16 @@
 //   page -> worker
 //     { type: 'data', n, d, values }
 //         values: Float32Array(n * d), the contents of data/pca50.bin. Sent once.
-//     { type: 'start', runId, perplexity, iterations, seed, learningRate, init }
+//     { type: 'start', runId, perplexity, iterations, seed, learningRate, init, lateExaggeration }
 //         learningRate is optional: leave it out for tsne.js's automatic choice.
 //         init is optional and says where the points start:
 //           'random' (the default): tsne.js's small random cloud, made from seed
 //           'pca': the data's first two columns (PC1 and PC2), shrunk to the
 //                  same size as that cloud. seed is not used.
+//         lateExaggeration is optional: a number from 1 to 30, 1 by default.
+//         It is how strongly P stays exaggerated after early exaggeration
+//         ends (iteration 250). 1 is standard t-SNE; larger values pull each
+//         cluster tighter. See lateStepOptions.
 //     { type: 'pause' }   { type: 'resume' }   { type: 'stop' }
 //
 //   worker -> page
@@ -30,7 +34,8 @@
 //         progress: 0..1 during 'neighbors', otherwise null
 //     { type: 'frame', runId, iter, kl, positions }
 //         positions: Float32Array(2n) = [x0, y0, x1, y1, ...], transferred
-//         kl: null until the first KL computation (iteration 25)
+//         kl: null until the first KL computation (iteration 25). Always
+//         measured against plain P, whatever the exaggeration.
 //     { type: 'metrics', runId, trustworthiness, k }
 //     { type: 'error', runId, message }
 //
@@ -52,6 +57,12 @@ const TRUST_K = 10;         // neighborhood size for the final trustworthiness s
 const INIT_STD = 1e-4;      // spread of the starting layout: initY in tsne.js uses 1e-4 x randn
 const PCA_HOLD_MS = 1000;   // how long the PCA starting picture stays up before optimizing starts
 const HOLD_SLICE_MS = 50;   // that wait is cut into slices this long, with a checkpoint after each
+// step() in tsne.js exaggerates P (x 12) while iter < 250, then switches to
+// its late momentum. These two are step()'s exaggerationIters and
+// momentumLate defaults, so they must match tsne.js.
+const EXAGGERATION_ITERS = 250;
+const LATE_MOMENTUM = 0.8;
+const MAX_LATE_EXAGGERATION = 30;   // largest lateExaggeration a 'start' may ask for
 
 
 /**********************************************
@@ -184,17 +195,20 @@ function setData({ n, d, values }) {
   }
 }
 
-async function execute({ runId, perplexity, iterations, seed, learningRate, init = 'random' }) {
+async function execute({
+  runId, perplexity, iterations, seed, learningRate, init = 'random', lateExaggeration = 1,
+}) {
   if (!cache.X) throw new Error(cache.problem || 'No data has been sent to the worker yet.');
   const X = cache.X;
-  checkSettings(X.length, perplexity, iterations, seed, learningRate, init);
+  checkSettings(X.length, perplexity, iterations, seed, learningRate, init, lateExaggeration);
 
   // step() works out its own learning rate unless it is given one.
   const stepOptions = learningRate === undefined ? {} : { learningRate };
+  const lateOptions = lateStepOptions(stepOptions, lateExaggeration);
   // Where the points start. Built before the neighbor search, so a problem
   // with the PCA layout is reported at once and not a few seconds later.
   const startY = init === 'pca' ? pcaY(X) : initY(X.length, seed);
-  const Y = await embed(runId, X, perplexity, iterations, startY, stepOptions, init);
+  const Y = await embed(runId, X, perplexity, iterations, startY, stepOptions, lateOptions, init);
   if (!Y) return;                         // cancelled
 
   await score(runId, X, Y);
@@ -202,13 +216,13 @@ async function execute({ runId, perplexity, iterations, seed, learningRate, init
 
 // Its own function so that no variable still points at P once it returns:
 // score() can then really free P before it builds its own N x N matrices.
-async function embed(runId, X, perplexity, iterations, startY, stepOptions, init) {
+async function embed(runId, X, perplexity, iterations, startY, stepOptions, lateOptions, init) {
   const P = await affinities(runId, X, perplexity);
   if (!P) return null;
-  return optimize(runId, P, startY, iterations, stepOptions, init);
+  return optimize(runId, P, startY, iterations, stepOptions, lateOptions, init);
 }
 
-function checkSettings(n, perplexity, iterations, seed, learningRate, init) {
+function checkSettings(n, perplexity, iterations, seed, learningRate, init, lateExaggeration) {
   if (!(Number.isInteger(iterations) && iterations > 0)) {
     throw new RangeError(`iterations must be a positive integer, got ${iterations}`);
   }
@@ -218,6 +232,9 @@ function checkSettings(n, perplexity, iterations, seed, learningRate, init) {
   }
   if (init !== 'random' && init !== 'pca') {
     throw new RangeError(`init must be 'random' or 'pca', got ${JSON.stringify(init)}`);
+  }
+  if (!(Number.isFinite(lateExaggeration) && lateExaggeration >= 1 && lateExaggeration <= MAX_LATE_EXAGGERATION)) {
+    throw new RangeError(`lateExaggeration must be a number from 1 to ${MAX_LATE_EXAGGERATION}, got ${lateExaggeration}`);
   }
   // Same rule as computeP in tsne.js, which this worker steps around (see top).
   if (!(perplexity > 1 && perplexity < n / 3)) {
@@ -254,6 +271,37 @@ async function affinities(runId, X, perplexity) {
   return P;
 }
 
+// The options step() is given from iteration EXAGGERATION_ITERS on, once
+// early exaggeration is over.
+//
+// With lateExaggeration 1 they are the very same options as before, and
+// step() does what it always did: drop the exaggeration to 1.
+//
+// Above 1, some exaggeration has to stay on, and tsne.js is not to be edited.
+// step() multiplies P by `exaggeration`, and uses momentumEarly, for as long
+// as iter < exaggerationIters. So exaggerationIters: Infinity makes that
+// phase last for the rest of the run, `exaggeration` sets how strong it is,
+// and momentumEarly: LATE_MOMENTUM gives these iterations the momentum they
+// would have had anyway.
+//
+// More exaggeration means more attraction between neighbors, so each cluster
+// is pulled tighter. Böhm, Berens & Kobak (2022, JMLR) describe the whole
+// range: UMAP looks like t-SNE with moderate exaggeration (about 4), and
+// Laplacian eigenmaps are the limit of very large exaggeration.
+//
+// The KL the worker reports is still measured against plain P. With
+// exaggeration above 1 the layout is no longer minimizing plain KL, so KL
+// rising after iteration 250 is expected. It is not a bug.
+function lateStepOptions(stepOptions, lateExaggeration) {
+  if (lateExaggeration === 1) return stepOptions;
+  return {
+    ...stepOptions,
+    exaggeration: lateExaggeration,
+    exaggerationIters: Infinity,
+    momentumEarly: LATE_MOMENTUM,
+  };
+}
+
 // The starting layout for init: 'pca'. The data is already PCA coordinates,
 // so its first two columns are PC1 and PC2: use them as x and y. Center each
 // axis, then shrink both by the same factor so that x (PC1) has standard
@@ -283,8 +331,10 @@ function pcaY(X) {
 }
 
 // The low-D side: the loop from runTSNE, one iteration per slice, starting
-// from startY. Returns the final positions, or null if the run was cancelled.
-async function optimize(runId, P, startY, iterations, stepOptions, init) {
+// from startY. Iterations before EXAGGERATION_ITERS use stepOptions and the
+// rest use lateOptions (see lateStepOptions). Returns the final positions, or
+// null if the run was cancelled.
+async function optimize(runId, P, startY, iterations, stepOptions, lateOptions, init) {
   const N = startY.length / 2;
   const state = {
     Y: startY,
@@ -307,7 +357,7 @@ async function optimize(runId, P, startY, iterations, stepOptions, init) {
   }
 
   while (state.iter < iterations) {
-    step(P, state, stepOptions);
+    step(P, state, state.iter < EXAGGERATION_ITERS ? stepOptions : lateOptions);
 
     if (state.iter % KL_EVERY === 0 || state.iter === iterations) {
       const { num, Z } = computeQ(state.Y, state.num);

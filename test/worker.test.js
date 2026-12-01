@@ -7,7 +7,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   runTSNE, squaredDistances, toRows, trustworthiness, mulberry32, randn,
-  computeP, symmetrize, step,
+  computeP, symmetrize, step, initY, computeQ, klDivergence,
 } from '../src/tsne.js';
 
 // worker.js keeps a MessageChannel open so it can yield between slices of
@@ -353,4 +353,118 @@ test("an unknown init, or data that 'pca' cannot use, comes back as an error mes
   send(startMsg(36, { init: 'pca', iterations: 1 }));
   seen = await readUntil(isPhase('done'));
   assert.equal(seen.findLast((m) => m.type === 'frame').iter, 1);
+});
+
+
+/**********************************************
+ *     Late exaggeration (lateExaggeration)   *
+ **********************************************/
+
+// Every frame of one finished run, starting cloud first.
+async function framesOf(msg) {
+  cursor = inbox.length;
+  send(msg);
+  return (await readUntil(isPhase('done'))).filter((m) => m.type === 'frame');
+}
+
+test('lateExaggeration 1, or left out, is exactly the run it always was, also past iteration 250', { timeout: 30000 }, async () => {
+  // 300 iterations, so the run crosses iteration 250, where early exaggeration ends.
+  const reference = runTSNE(X, { perplexity: 10, iterations: 300, seed: 7 });
+
+  for (const [runId, overrides] of [[40, {}], [41, { lateExaggeration: 1 }]]) {
+    const last = (await framesOf(startMsg(runId, { iterations: 300, ...overrides }))).at(-1);
+    assert.equal(last.iter, 300);
+    assert.deepEqual(last.positions, new Float32Array(reference.Y));
+    assert.equal(last.kl, reference.kl);
+  }
+});
+
+test('lateExaggeration 4 leaves the first 250 iterations alone, then is plain t-SNE on 4 x P', { timeout: 30000 }, async () => {
+  const plain = await framesOf(startMsg(42, { iterations: 300 }));
+  const tight = await framesOf(startMsg(43, { iterations: 300, lateExaggeration: 4 }));
+
+  // Frame k is the layout after k iterations. Iterations 1..250 are the early
+  // phase in both runs; iteration 251 is the first one the setting can change.
+  for (let k = 0; k <= 250; k++) assert.deepEqual(tight[k].positions, plain[k].positions, `frame ${k}`);
+  assert.notDeepEqual(tight[251].positions, plain[251].positions);
+
+  // What "exaggeration 4" means, done by hand without the option: 250
+  // ordinary steps, then ordinary late steps (exaggeration 1, momentum 0.8)
+  // with every p multiplied by 4. Multiplying by 4 is exact in floating
+  // point, so the two runs agree to the last bit.
+  const P = symmetrize(computeP(X, 10));
+  const P4 = P.map((row) => row.map((p) => 4 * p));
+  const state = { Y: initY(N, 7), update: new Float64Array(2 * N), gains: new Float64Array(2 * N).fill(1), iter: 0 };
+  while (state.iter < 250) step(P, state);
+  while (state.iter < 300) step(P4, state);
+  assert.deepEqual(tight.at(-1).positions, new Float32Array(state.Y));
+
+  // KL is still measured against plain P, not 4 x P. The exaggerated layout
+  // is no longer minimizing that, so its KL ends up higher.
+  const { num, Z } = computeQ(state.Y);
+  assert.equal(tight.at(-1).kl, klDivergence(P, num, Z));
+  assert.ok(tight.at(-1).kl > plain.at(-1).kl, `KL ${tight.at(-1).kl} should be above the plain run's ${plain.at(-1).kl}`);
+});
+
+test('a lateExaggeration outside 1 to 30 comes back as an error message', { timeout: 30000 }, async () => {
+  cursor = inbox.length;
+  for (const [runId, value] of [[44, 0], [45, 50], [46, NaN], [47, '4']]) {
+    send(startMsg(runId, { lateExaggeration: value }));
+    const seen = await readUntil(isError);
+    assert.equal(seen.at(-1).runId, runId);
+    assert.match(seen.at(-1).message, /lateExaggeration must be a number from 1 to 30/);
+  }
+
+  // The ends of the range are allowed.
+  for (const [runId, value] of [[48, 1], [49, 30]]) {
+    const last = (await framesOf(startMsg(runId, { iterations: 5, lateExaggeration: value }))).at(-1);
+    assert.equal(last.iter, 5);
+  }
+});
+
+test('lateExaggeration 4 pulls three blobs tighter than standard t-SNE does', { timeout: 30000 }, async () => {
+  // 60 points in 5-D: three Gaussian blobs of 20, their centers 6 apart in
+  // the first two columns. Point i belongs to blob i % 3.
+  const POINTS = 60, COLUMNS = 5, BLOBS = 3;
+  const centers = [[0, 0], [6, 0], [3, 5.2]];
+  const blobs = new Float32Array(POINTS * COLUMNS);
+  const rng = mulberry32(11);
+  for (let i = 0; i < POINTS; i++) {
+    for (let k = 0; k < COLUMNS; k++) blobs[i * COLUMNS + k] = (k < 2 ? centers[i % BLOBS][k] : 0) + randn(rng);
+  }
+
+  // How spread out each blob is in a layout, and how far apart the blobs are:
+  //   within  = average distance from a point to the middle of its own blob
+  //   between = average distance between the middles of two blobs
+  function spread(positions) {
+    const middle = Array.from({ length: BLOBS }, () => [0, 0]);
+    for (let i = 0; i < POINTS; i++) {
+      middle[i % BLOBS][0] += positions[2 * i] / (POINTS / BLOBS);
+      middle[i % BLOBS][1] += positions[2 * i + 1] / (POINTS / BLOBS);
+    }
+    let within = 0;
+    for (let i = 0; i < POINTS; i++) {
+      within += Math.hypot(positions[2 * i] - middle[i % BLOBS][0], positions[2 * i + 1] - middle[i % BLOBS][1]) / POINTS;
+    }
+    let between = 0;
+    for (const [a, b] of [[0, 1], [0, 2], [1, 2]]) {
+      between += Math.hypot(middle[a][0] - middle[b][0], middle[a][1] - middle[b][1]) / 3;
+    }
+    return { within, between, ratio: within / between };
+  }
+
+  // Perplexity 3 on blobs of 20: as on the real data, a point's neighborhood
+  // is much smaller than its cluster, so standard t-SNE draws each blob as a
+  // wide cloud. (With a perplexity near the blob size it already shrinks each
+  // blob to a dot, and there is nothing left for exaggeration to tighten.)
+  send({ type: 'data', n: POINTS, d: COLUMNS, values: blobs });
+  const settings = { perplexity: 3, iterations: 500, seed: 7 };
+  const plain = spread((await framesOf(startMsg(50, { ...settings, lateExaggeration: 1 }))).at(-1).positions);
+  const tight = spread((await framesOf(startMsg(51, { ...settings, lateExaggeration: 4 }))).at(-1).positions);
+  sendData();   // put the usual data back
+
+  assert.ok(tight.within < plain.within,
+    `each blob should be smaller: within-blob spread ${tight.within} against ${plain.within}`);
+  assert.ok(tight.ratio < plain.ratio,
+    `and smaller compared with the gaps between blobs: within / between ${tight.ratio} against ${plain.ratio}`);
 });
