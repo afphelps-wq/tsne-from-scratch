@@ -1,0 +1,6 @@
+# For prep/prepare_pbmc3k.py only. The page itself needs no Python. Python 3.11+.
+# The committed data files were made with scanpy 1.13.0, scikit-learn 1.9.1,
+# numpy 2.5.5 on Python 3.13.
+scanpy>=1.10
+scikit-learn>=1.4
+numpy>=1.26
