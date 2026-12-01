@@ -126,3 +126,9 @@ No algorithm code has been written by AI. `computeP` and the other t-SNE functio
 > add to the project directory
 
 **[AI-written summary]** Claude Code wrote this file.
+
+
+**8:10pm**(Claude)
+>so now how that I have this written should I add these function: Metrics (test 5 and the stretch slider) 14. knnIndices(Dsq, k)In: any distance matrix and k.Does: finds the k nearest neighbors of each point, excluding the point itself.Out: N arrays of k indices.15. trustworthiness(Dhigh, Dlow, k = 10)In: high-D and 2D distances.Does: penalizes 2D neighbors that aren't high-D neighbors, by their high-D rank. It's the same formula as scikit-learn's.Out: a number in [0, 1].16. knnPreservation(Dhigh, Dlow, k = 10)In: the same two distance matrices.Does: the average share of each point's k neighbors that are kept in 2D.
+
+**[AI-written summary]** Explained how to implement functions
