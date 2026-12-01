@@ -1,5 +1,34 @@
-// Page entry point: loads the data, builds the controls and the legend,
-// starts t-SNE in the worker and draws every frame it sends back.
+// Page entry point: a tab bar with one tab per algorithm, and one shared plot.
+//
+// Which tabs exist, and everything that is specific to one algorithm (its
+// worker, the data it needs, its sliders, its status texts, its readouts), is
+// declared in src/algorithms.js. This file turns those entries into a page
+// and knows nothing about any particular algorithm.
+//
+// How the tabs share the page
+//   - One WebGL renderer and one canvas. Each tab keeps its last frame, its
+//     camera (pan and zoom), its readouts and its controls; showing a tab
+//     re-uploads its positions and colors (about 50 KB), so a switch is instant.
+//   - One Worker per tab, created the first time the tab is opened and sent
+//     only the data files its registry entry lists in `needs`. Leaving a tab
+//     sends its worker 'pause'; coming back sends 'resume'. So only the tab on
+//     screen uses the CPU, and a tab you return to carries on where it stopped.
+//   - The URL hash is the tab's id (index.html#t-sne), so a tab can be linked
+//     to and the browser's back button steps through the tabs visited.
+//
+// When a worker is terminated: only when it has failed. A worker that threw
+// an uncaught error may be in any state, so the next Restart terminates it and
+// builds a fresh one. Otherwise a worker lives as long as the page:
+//   - Restart sends 'start' to the same worker. Every worker cancels its old
+//     run itself when a new one arrives, and can keep what is still valid
+//     (t-SNE keeps its neighbor matrix when the perplexity has not changed,
+//     which saves about 3 s).
+//   - Hiding a tab pauses its worker but does not terminate it, so the run can
+//     resume. The cost is memory: a paused t-SNE run holds its two N x N
+//     matrices (112 MB at N = 2,638) until it is resumed and finishes. A
+//     finished run holds nothing that large. That is acceptable for the
+//     handful of tabs this page has; if it stops being, terminate the workers
+//     of hidden tabs in leave() and start their runs again in comeBack().
 //
 // How this file treats looks: all styling is in style.css. This file only
 // adds and removes classes, with one exception for values that are data
@@ -9,88 +38,32 @@
 
 import { createRenderer } from './renderer.js';
 import { createKlChart } from './klChart.js';
+import { ALGORITHMS, SHARED_PHASES } from './algorithms.js';
+import { load } from './data.js';
 
 /**********************************************
  *                 Settings                   *
  **********************************************/
 
-// One line per slider: change a number here, or add a line to add a control.
-// `id` is also the name of the option sent to the worker. A slider marked
-// `auto: true` gets an "Auto" checkbox; while it is ticked the option is left
-// out, so tsne.js picks the value itself.
-const SLIDERS = [
-  { id: 'perplexity', label: 'Perplexity', min: 5, max: 50, step: 1, default: 30 },
-  { id: 'learningRate', label: 'Learning rate', min: 10, max: 500, step: 5, default: 55, auto: true },
-  { id: 'lateExaggeration', label: 'Cluster tightness (exaggeration)', min: 1, max: 30, step: 0.5, default: 1 },
-];
-
-// The line of text under a slider, chosen by the slider's value: the last
-// entry whose `from` the value has reached. Keyed by slider id; a slider with
-// no entry here gets no hint.
-//
-// The lateExaggeration texts name three values worth knowing: 1, 4 and 30.
-// Only 1 itself is standard t-SNE, so the second text takes over at the next
-// step up, and the third from 11, which is where a value becomes nearer to 30
-// than to 4 (as a ratio). With this slider above 1, the KL readout and chart
-// go up after iteration 250. That is expected: see lateStepOptions in worker.js.
-const SLIDER_HINTS = {
-  lateExaggeration: [
-    { from: 1, text: '1 = standard t-SNE' },
-    { from: 1.5, text: 'about 4 = UMAP-like' },
-    { from: 11, text: '30+ = very tight clusters' },
-  ],
-};
-
-// One entry per either/or choice, drawn as a row of buttons with one pressed
-// in. As with SLIDERS, `id` is the name of the option sent to the worker;
-// `default` is the value of the option that starts selected.
-const CHOICES = [
-  {
-    id: 'init',
-    label: 'Start from',
-    default: 'random',
-    options: [
-      { value: 'random', label: 'Random' },
-      { value: 'pca', label: 'PCA' },
-    ],
-  },
-];
-
-const ITERATIONS = 1000;
-// The iteration at which step() in tsne.js drops exaggeration from 12 to 1.
-// It is step()'s exaggerationIters default, so it must match tsne.js.
-const EXAGGERATION_ITERS = 250;
-const KL_EVERY = 25;            // the worker sends a new KL value this often; must match worker.js
-const SEED = 42;
+// Everything about an algorithm (sliders, iterations, seed, status texts) is
+// in src/algorithms.js. Only what belongs to the page as a whole is here.
 const RESTART_DELAY_MS = 300;   // wait this long after the last slider movement before restarting
-
-// The text shown for each phase the worker reports.
-const STATUS_TEXT = {
-  neighbors: 'Computing neighbors...',
-  initial: 'Starting layout (PCA)',
-  optimizing: 'Optimizing the layout...',
-  paused: 'Paused',
-  scoring: 'Scoring the result...',
-  done: 'Done',
-  stopped: 'Stopped',
-};
-const RUNNING_PHASES = ['neighbors', 'initial', 'optimizing', 'scoring'];
-
-// The dashed vertical line on the KL chart, and the text beside it.
-const KL_CHART_MARKER = { iter: EXAGGERATION_ITERS, label: 'early exaggeration ends' };
+const BLANK = '–';              // a readout with nothing to show yet
+const NO_POINTS = new Float32Array(0);   // what the plot shows for a tab that has no frame yet
 
 /**********************************************
  *      Every DOM lookup, in one place        *
  **********************************************/
 
 const dom = {
+  tabBar: document.querySelector('.tab-bar'),
+  tabPanel: document.querySelector('.tab-panel'),
+  intro: document.querySelector('.page-intro'),
   canvas: document.querySelector('.plot-canvas'),
   errorBanner: document.querySelector('.error-banner'),
   statusText: document.querySelector('.status-text'),
-  iteration: document.querySelector('.iteration-value'),
-  kl: document.querySelector('.kl-value'),
-  trust: document.querySelector('.trust-value'),
-  klChart: document.querySelector('.kl-chart'),
+  readouts: document.querySelector('.readouts'),
+  chart: document.querySelector('.kl-chart'),
   sliderList: document.querySelector('.slider-list'),
   choiceList: document.querySelector('.choice-list'),
   pauseButton: document.querySelector('.pause-button'),
@@ -104,90 +77,213 @@ const dom = {
  **********************************************/
 
 let renderer = null;
-let klChart = null;           // the KL-over-time chart in the status panel
-let worker = null;
-let meta = null;              // contents of data/meta.json
-let runId = 0;                // id of the run the page currently wants
-let phase = 'idle';           // last phase the worker reported
-let restartTimer = null;      // pending debounced restart
-const sliders = {};           // id -> { input, output, autoBox, hint } for the generated controls
-const choices = {};           // id -> the radio inputs of a generated choice, one per option
+let meta = null;              // contents of data/meta.json, once it has loaded
+let cellColors = null;        // Float32Array(3N): r, g, b of every cell's cell type
+let active = null;            // the tab on screen
+const tabs = new Map();       // algorithm id -> that tab's state, in registry order
 
-init().catch(showError);
+// Everything one tab remembers while another is on screen.
+function newTab(config) {
+  return {
+    config,                   // its entry in src/algorithms.js
+    button: null,             // its button in the tab bar
+    opened: false,            // shown at least once? From then on its controls, data and worker exist
+    worker: null,
+    broken: false,            // the worker threw an uncaught error: Restart replaces it
+    dataMessage: null,        // the 'data' message its worker is sent (kept for a replacement worker)
+    runId: 0,                 // id of the run this tab currently wants
+    options: {},              // the options of that run: settings + slider and choice values
+    phase: 'idle',            // last phase the worker reported
+    statusText: 'Loading data...',
+    error: null,              // text for the error banner, or null
+    positions: null,          // the last frame: Float32Array(2N)
+    colors: null,             // Float32Array(3N), or null for the shared cell-type colors
+    view: null,               // the camera when the tab was last on screen (renderer.getView())
+    chart: null,              // its line chart (src/klChart.js), if the entry has one
+    chartBacklog: [],         // chart points that arrived while the tab was hidden
+    sliders: {},              // id -> { input, output, autoBox, hints, hint } for the generated controls
+    choices: {},              // id -> the radio inputs of a generated choice, one per option
+    sliderRows: [],           // the generated DOM, swapped into the panels when the tab is shown.
+    choiceGroups: [],         //   The nodes themselves hold the values, so nothing is copied
+    readoutRows: [],          //   back and forth on a switch.
+    readoutValues: {},        // readout id -> its <dd>
+    restartTimer: null,       // pending debounced restart
+    startWhenShown: false,    // a run was asked for while the tab was hidden
+    resumeWhenShown: false,   // leaving the tab paused its run
+  };
+}
+
+init().catch(showPageError);
 
 async function init() {
+  if (ALGORITHMS.length === 0) throw new Error('src/algorithms.js lists no algorithms.');
   renderer = createRenderer(dom.canvas);            // throws if WebGL is unavailable
   renderer.enableInteraction({ onHover: showTooltip });
-  klChart = createKlChart(dom.klChart, { iterations: ITERATIONS, marker: KL_CHART_MARKER });
-  window.addEventListener('resize', () => { renderer.resize(); klChart.resize(); });
+  window.addEventListener('resize', () => { renderer.resize(); resizeChart(); });
   new ResizeObserver(() => renderer.resize()).observe(dom.canvas);   // layout changes without a window resize
-  new ResizeObserver(() => klChart.resize()).observe(dom.klChart);
+  new ResizeObserver(resizeChart).observe(dom.chart);
 
-  buildSliders();
-  buildChoices();
-
-  const [loadedMeta, values] = await Promise.all([loadMeta(), loadValues()]);
-  meta = loadedMeta;
-  if (values.length !== meta.n * meta.d) {
-    throw new Error(`data/pca50.bin holds ${values.length} numbers, but meta.json says ${meta.n} x ${meta.d}.`);
-  }
-  renderer.setColors(pointColors(meta));
-  buildLegend(meta);
-
-  worker = new Worker('src/worker.js', { type: 'module' });   // module: worker.js imports tsne.js
-  worker.onmessage = onWorkerMessage;
-  worker.onerror = (event) => showError(new Error(event.message || 'The background worker could not start.'));
-  worker.postMessage({ type: 'data', n: meta.n, d: meta.d, values });
-
-  dom.restartButton.addEventListener('click', start);
+  buildTabBar();
+  dom.restartButton.addEventListener('click', () => restart(active));
   dom.pauseButton.addEventListener('click', () => {
-    worker.postMessage({ type: phase === 'paused' ? 'resume' : 'pause' });
+    active.worker.postMessage({ type: active.phase === 'paused' ? 'resume' : 'pause' });
   });
-  dom.restartButton.disabled = false;
 
-  start();
+  window.addEventListener('hashchange', () => activate(tabFromHash()));
+  activate(tabFromHash());
 }
 
 
 /**********************************************
- *                  Loading                   *
+ *                   Tabs                     *
  **********************************************/
 
-// Paths are relative to index.html, so the page works from any folder,
-// including https://<user>.github.io/<repo>/.
-async function loadValues() {
-  const response = await fetch('data/pca50.bin');
-  if (!response.ok) throw new Error(`Could not load data/pca50.bin (HTTP ${response.status}).`);
-  return new Float32Array(await response.arrayBuffer());   // N x D numbers, row after row
+// One button per registry entry. The markup follows the WAI-ARIA tabs
+// pattern: a tablist of tabs, exactly one of them aria-selected, all of them
+// controlling the one tab panel.
+function buildTabBar() {
+  for (const config of ALGORITHMS) {
+    const tab = newTab(config);
+    const button = element('button', 'tab', config.label);
+    button.type = 'button';
+    button.id = `tab-${config.id}`;
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-selected', 'false');
+    button.setAttribute('aria-controls', dom.tabPanel.id);
+    button.tabIndex = -1;                            // only the selected tab is a Tab-key stop
+    // Changing the hash is what switches tabs (see the hashchange listener in
+    // init), so a click, a link and the back button all take the same path.
+    // activate() is called as well for the one case that changes no hash: the
+    // first tab clicked while the URL has no hash yet still equals itself.
+    button.addEventListener('click', () => { location.hash = config.id; activate(tab); });
+    tab.button = button;
+    tabs.set(config.id, tab);
+    dom.tabBar.append(button);
+  }
+
+  // Arrow keys, Home and End move the focus along the tab bar. They do not
+  // open the tab they land on (Enter or Space does, as on any button),
+  // because opening a tab for the first time starts a download and a
+  // computation: stepping past three tabs should not start three.
+  dom.tabBar.addEventListener('keydown', (event) => {
+    const buttons = [...tabs.values()].map((tab) => tab.button);
+    const at = buttons.indexOf(document.activeElement);
+    if (at < 0) return;
+    const last = buttons.length - 1;
+    const target = {
+      ArrowRight: at === last ? 0 : at + 1,          // wraps around at the ends
+      ArrowLeft: at === 0 ? last : at - 1,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();                          // Home and End would scroll the page
+    buttons[target].focus();
+  });
 }
 
-// Fetch meta.json and check it against the data contract (data/README.md).
-async function loadMeta() {
-  const response = await fetch('data/meta.json');
-  if (!response.ok) throw new Error(`Could not load data/meta.json (HTTP ${response.status}).`);
-  const m = await response.json();
-
-  const whole = (v) => Number.isInteger(v) && v > 0;
-  if (!whole(m.n) || !whole(m.d)) throw new Error('meta.json: n and d must be positive integers.');
-  if (!Array.isArray(m.labels) || m.labels.length !== m.n) throw new Error(`meta.json: expected ${m.n} labels.`);
-  if (!Array.isArray(m.labelNames) || !Array.isArray(m.colors) || m.colors.length !== m.labelNames.length) {
-    throw new Error('meta.json: labelNames and colors must be lists of the same length.');
-  }
-  if (!m.labels.every((code) => Number.isInteger(code) && code >= 0 && code < m.labelNames.length)) {
-    throw new Error('meta.json: every label must be a code into labelNames.');
-  }
-  if (!m.colors.every((color) => /^#[0-9a-f]{6}$/i.test(color))) {
-    throw new Error('meta.json: every color must look like #rrggbb.');
-  }
-  return m;
+// The tab the URL names, or the first tab when the hash is empty or unknown.
+function tabFromHash() {
+  return tabs.get(location.hash.slice(1)) || tabs.values().next().value;
 }
 
-// r, g, b (0..1) for every cell, looked up from its label's "#rrggbb" color.
-function pointColors({ n, labels, colors }) {
-  const palette = colors.map((hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255));
-  const rgb = new Float32Array(3 * n);
-  for (let i = 0; i < n; i++) rgb.set(palette[labels[i]], 3 * i);
-  return rgb;
+// Put a tab on screen. The tab that was there is paused and remembered.
+function activate(tab) {
+  if (tab === active) return;
+  if (active) leave(active);
+  active = tab;
+
+  const firstTime = !tab.opened;
+  if (firstTime) {
+    tab.opened = true;
+    buildControls(tab);                              // before any download, so the controls appear at once
+    buildReadouts(tab);
+  }
+  show(tab);
+  if (firstTime) connect(tab);
+  else comeBack(tab);
+}
+
+// A tab is going out of view: remember its camera and stop its work.
+function leave(tab) {
+  tab.view = renderer.getView();
+  if (tab.restartTimer !== null) {                   // a slider was moved a moment ago:
+    clearTimeout(tab.restartTimer);                  // do not start that run behind the user's back,
+    tab.restartTimer = null;
+    tab.startWhenShown = true;                       // start it when they return
+  }
+  if (tab.worker && isRunning(tab)) {
+    tab.worker.postMessage({ type: 'pause' });       // the run stops at its next checkpoint
+    tab.resumeWhenShown = true;
+  }
+  // A run the user paused themselves is not "running": it stays paused.
+}
+
+// A tab that has been open before is back on screen: carry on.
+function comeBack(tab) {
+  if (tab.startWhenShown) {
+    start(tab);
+  } else if (tab.resumeWhenShown) {
+    tab.resumeWhenShown = false;
+    tab.worker.postMessage({ type: 'resume' });
+  }
+}
+
+// First time a tab is opened: download what it needs (and only that), start
+// its worker and hand it the data.
+async function connect(tab) {
+  try {
+    // meta.json is the page's own (legend, colors, tooltip), so every tab
+    // waits for it. load() caches: only the first tab opened downloads it.
+    const [loadedMeta, ...files] = await Promise.all([load('meta'), ...tab.config.needs.map(load)]);
+    useMeta(loadedMeta);
+    tab.dataMessage = dataMessage(tab.config.needs, files);
+    startWorker(tab);
+    start(tab);                                      // waits by itself if the user has moved to another tab
+  } catch (error) {
+    fail(tab, error);
+  }
+}
+
+// The first data to arrive brings the cell types: colors for the plot and
+// names for the legend and the tooltip. Later calls do nothing.
+function useMeta(loadedMeta) {
+  if (meta) return;
+  meta = loadedMeta;
+  cellColors = pointColors(meta);
+  renderer.setColors(cellColors);
+  buildLegend(meta);
+}
+
+// The 'data' message for a worker. 'pca50' travels as { n, d, values }, the
+// layout src/worker.js has always taken; any other data set travels under its
+// own name (for example message.counts2000).
+function dataMessage(needs, files) {
+  const message = { type: 'data', n: meta.n, d: meta.d };
+  needs.forEach((name, at) => {
+    if (name !== 'pca50') {
+      message[name] = files[at];
+    } else if (files[at].length !== meta.n * meta.d) {
+      throw new Error(`data/pca50.bin holds ${files[at].length} numbers, but meta.json says ${meta.n} x ${meta.d}.`);
+    } else {
+      message.values = files[at];
+    }
+  });
+  return message;
+}
+
+function startWorker(tab) {
+  tab.worker = new Worker(tab.config.worker, { type: 'module' });   // module: the workers import tsne.js
+  tab.broken = false;
+  tab.worker.onmessage = ({ data: message }) => onWorkerMessage(tab, message);
+  tab.worker.onerror = (event) => {
+    tab.broken = true;                               // see "When a worker is terminated" at the top
+    fail(tab, new Error(event.message || 'The background worker could not start.'));
+  };
+  // Not transferred: the page keeps its copy, because other tabs' workers are
+  // sent the same arrays. Each worker gets its own clone (0.5 MB for pca50).
+  tab.worker.postMessage(tab.dataMessage);
+  if (tab === active) showStatus(tab);               // the Restart button can be used from here on
 }
 
 
@@ -198,53 +294,77 @@ function pointColors({ n, labels, colors }) {
 // Sending 'start' is also how a run in progress is cancelled: the worker
 // drops the old run, and the new runId makes this page ignore any of the old
 // run's messages that are still on their way.
-function start() {
-  clearTimeout(restartTimer);
-  if (!worker) return;            // a slider was moved before the data finished loading
-  runId += 1;
-  hideError();
-  dom.iteration.textContent = '–';
-  dom.kl.textContent = '–';
-  dom.trust.textContent = '–';
-  klChart.reset();                // a new run: an empty chart
-  renderer.setAutoFit(true);      // a new run: follow the data until the user takes over
-  worker.postMessage({
-    type: 'start', runId, iterations: ITERATIONS, seed: SEED, ...sliderValues(), ...choiceValues(),
-  });
+function start(tab) {
+  clearTimeout(tab.restartTimer);
+  tab.restartTimer = null;
+  if (!tab.worker) return;            // a slider was moved before the data finished loading
+  if (tab !== active) {               // never compute behind the user's back:
+    tab.startWhenShown = true;        // comeBack() starts it when the tab is shown again
+    return;
+  }
+  tab.startWhenShown = false;
+  tab.resumeWhenShown = false;
+  tab.runId += 1;
+  tab.options = { ...tab.config.settings, ...sliderValues(tab), ...choiceValues(tab) };
+  // Until the worker reports its first phase the run counts as running, so
+  // that leaving the tab in that moment still pauses it.
+  tab.phase = 'starting';
+  tab.error = null;
+  showError(tab);
+  for (const readout of tab.config.readouts) tab.readoutValues[readout.id].textContent = BLANK;
+  tab.chartBacklog.length = 0;
+  if (tab.chart) tab.chart.reset();   // a new run: an empty chart
+  renderer.setAutoFit(true);          // a new run: follow the data until the user takes over
+  tab.worker.postMessage({ type: 'start', runId: tab.runId, ...tab.options });
+}
+
+// The Restart button. The same worker is reused unless it has failed.
+function restart(tab) {
+  if (tab.broken) {
+    tab.worker.terminate();
+    startWorker(tab);
+  }
+  start(tab);
 }
 
 // A control changed. Restart, but not on every pixel of a slider drag: wait
 // until the controls have been still for RESTART_DELAY_MS.
-function restartSoon() {
-  clearTimeout(restartTimer);
-  restartTimer = setTimeout(start, RESTART_DELAY_MS);
+function restartSoon(tab) {
+  clearTimeout(tab.restartTimer);
+  tab.restartTimer = setTimeout(() => start(tab), RESTART_DELAY_MS);
 }
 
-function onWorkerMessage({ data: message }) {
-  if (message.runId !== runId) return;              // left over from a replaced run
+// Messages update the tab they belong to, on screen or not: a hidden tab's
+// last few frames are kept, and shown when the tab is.
+function onWorkerMessage(tab, message) {
+  if (message.runId !== tab.runId) return;          // left over from a replaced run
   switch (message.type) {
     case 'status':
-      showPhase(message.phase);
+      setPhase(tab, message.phase);
       break;
     case 'frame':
-      renderer.setPositions(message.positions);
-      if (renderer.getView().autoFit) renderer.fitToData();
-      renderer.draw();
-      dom.iteration.textContent = `${message.iter} / ${ITERATIONS}`;
-      if (message.kl !== null) {
-        dom.kl.textContent = message.kl.toFixed(3);
-        // The worker repeats the last KL on the frames in between, so only
-        // these frames carry a new value: one chart point for each.
-        if (message.iter % KL_EVERY === 0 || message.iter === ITERATIONS) klChart.add(message.iter, message.kl);
+      tab.positions = message.positions;
+      setReadouts(tab, 'frame', message);
+      addChartPoint(tab, message);
+      if (tab === active) {
+        renderer.setPositions(message.positions);
+        if (renderer.getView().autoFit) renderer.fitToData();
+        renderer.draw();
       }
       break;
     case 'metrics':
-      dom.trust.textContent = `${message.trustworthiness.toFixed(3)} (k = ${message.k})`;
+      setReadouts(tab, 'metrics', message);
       break;
     case 'error':
-      showError(new Error(message.message));
+      fail(tab, new Error(message.message));
       break;
   }
+}
+
+// Is a run of this tab doing work right now (as opposed to idle, paused by
+// the user, finished or failed)?
+function isRunning(tab) {
+  return tab.phase === 'starting' || tab.phase in tab.config.phases;
 }
 
 
@@ -252,11 +372,18 @@ function onWorkerMessage({ data: message }) {
  *                 Controls                   *
  **********************************************/
 
-// Build one slider (with its hint and its "Auto" checkbox, if it has them)
-// per SLIDERS entry.
-function buildSliders() {
-  for (const config of SLIDERS) {
-    const inputId = `slider-${config.id}`;
+// Build a tab's sliders and choices from its registry entry. The nodes are
+// kept in the tab and swapped into the controls panel by show().
+function buildControls(tab) {
+  buildSliders(tab);
+  buildChoices(tab);
+}
+
+// One slider (with its hint and its "Auto" checkbox, if it has them) per
+// entry of the tab's `sliders` list.
+function buildSliders(tab) {
+  for (const config of tab.config.sliders) {
+    const inputId = `slider-${tab.config.id}-${config.id}`;   // the tab's id keeps ids unique across tabs
 
     const label = element('label', 'slider-label', config.label);
     label.htmlFor = inputId;
@@ -266,7 +393,7 @@ function buildSliders() {
     const input = element('input', 'slider-input');
     Object.assign(input, { id: inputId, type: 'range', min: config.min, max: config.max, step: config.step });
     input.value = config.default;     // after min and max, or the browser clamps it to 0..100
-    input.addEventListener('input', () => { showSliderValue(config.id); restartSoon(); });
+    input.addEventListener('input', () => { showSliderValue(tab, config.id); restartSoon(tab); });
 
     const header = element('div', 'slider-header');
     header.append(label, output);
@@ -274,7 +401,7 @@ function buildSliders() {
     row.append(header, input);
 
     let hint = null;
-    if (SLIDER_HINTS[config.id]) {
+    if (config.hints) {
       hint = element('p', 'slider-hint');
       hint.id = `${inputId}-hint`;
       input.setAttribute('aria-describedby', hint.id);   // read out along with the slider
@@ -285,24 +412,24 @@ function buildSliders() {
     if (config.auto) {
       autoBox = element('input', 'slider-auto-input');
       Object.assign(autoBox, { type: 'checkbox', checked: true });
-      autoBox.addEventListener('change', () => { showSliderValue(config.id); restartSoon(); });
+      autoBox.addEventListener('change', () => { showSliderValue(tab, config.id); restartSoon(tab); });
       const autoLabel = element('label', 'slider-auto');
       autoLabel.append(autoBox, 'Auto');
       row.append(autoLabel);
     }
 
-    sliders[config.id] = { input, output, autoBox, hint };
-    dom.sliderList.append(row);
-    showSliderValue(config.id);
+    tab.sliders[config.id] = { input, output, autoBox, hints: config.hints, hint };
+    tab.sliderRows.push(row);
+    showSliderValue(tab, config.id);
   }
 }
 
-function showSliderValue(id) {
-  const { input, output, autoBox, hint } = sliders[id];
+function showSliderValue(tab, id) {
+  const { input, output, autoBox, hints, hint } = tab.sliders[id];
   const isAuto = Boolean(autoBox && autoBox.checked);
   input.disabled = isAuto;
   output.textContent = isAuto ? 'auto' : input.value;
-  if (hint) hint.textContent = hintFor(SLIDER_HINTS[id], Number(input.value));
+  if (hint) hint.textContent = hintFor(hints, Number(input.value));
 }
 
 // The text of the last hint whose `from` the value has reached.
@@ -315,34 +442,36 @@ function hintFor(hints, value) {
 }
 
 // { perplexity: 30 }, plus learningRate: 55 only when its "Auto" box is unticked.
-function sliderValues() {
+function sliderValues(tab) {
   const values = {};
-  for (const [id, { input, autoBox }] of Object.entries(sliders)) {
+  for (const [id, { input, autoBox }] of Object.entries(tab.sliders)) {
     if (!(autoBox && autoBox.checked)) values[id] = Number(input.value);
   }
   return values;
 }
 
-// Build one segmented control per CHOICES entry: a group of radio buttons,
-// one per option. style.css hides the round buttons and draws their labels
-// as the segments, so the keyboard and screen readers still get real radios.
-function buildChoices() {
-  for (const config of CHOICES) {
-    const labelId = `choice-${config.id}-label`;
+// One segmented control per entry of the tab's `choices` list: a group of
+// radio buttons, one per option. style.css hides the round buttons and draws
+// their labels as the segments, so the keyboard and screen readers still get
+// real radios.
+function buildChoices(tab) {
+  for (const config of tab.config.choices || []) {
+    const name = `choice-${tab.config.id}-${config.id}`;
+    const labelId = `${name}-label`;
     const label = element('span', 'choice-label', config.label);
     label.id = labelId;
 
     const options = element('div', 'choice-options');
-    choices[config.id] = config.options.map((option) => {
+    tab.choices[config.id] = config.options.map((option) => {
       const input = element('input', 'choice-input');
       Object.assign(input, {
-        id: `choice-${config.id}-${option.value}`,
+        id: `${name}-${option.value}`,
         type: 'radio',
-        name: `choice-${config.id}`,     // radios that share a name: picking one unpicks the others
+        name,                             // radios that share a name: picking one unpicks the others
         value: option.value,
         checked: option.value === config.default,
       });
-      input.addEventListener('change', restartSoon);
+      input.addEventListener('change', () => restartSoon(tab));
       const optionLabel = element('label', 'choice-option', option.label);
       optionLabel.htmlFor = input.id;
       options.append(input, optionLabel);
@@ -353,14 +482,14 @@ function buildChoices() {
     group.setAttribute('role', 'radiogroup');
     group.setAttribute('aria-labelledby', labelId);
     group.append(label, options);
-    dom.choiceList.append(group);
+    tab.choiceGroups.push(group);
   }
 }
 
 // { init: 'pca' }: the value of the selected option of every choice.
-function choiceValues() {
+function choiceValues(tab) {
   const values = {};
-  for (const [id, inputs] of Object.entries(choices)) {
+  for (const [id, inputs] of Object.entries(tab.choices)) {
     values[id] = inputs.find((input) => input.checked).value;
   }
   return values;
@@ -368,28 +497,142 @@ function choiceValues() {
 
 
 /**********************************************
+ *          Readouts and the chart            *
+ **********************************************/
+
+// One label and value per entry of the tab's `readouts` list.
+function buildReadouts(tab) {
+  for (const config of tab.config.readouts) {
+    const row = element('div', 'readout');
+    const value = element('dd', 'readout-value', BLANK);
+    row.append(element('dt', 'readout-label', config.label), value);
+    tab.readoutRows.push(row);
+    tab.readoutValues[config.id] = value;
+  }
+}
+
+// Show the fields of one worker message in the readouts that ask for them.
+// `from` is the message type: 'frame' or 'metrics'.
+function setReadouts(tab, from, message) {
+  for (const config of tab.config.readouts) {
+    if (config.from !== from) continue;
+    const value = message[config.field];
+    if (value === null || value === undefined) continue;   // nothing new: leave the readout as it is
+    let text = config.digits === undefined ? String(value) : value.toFixed(config.digits);
+    if (config.outOf) text += ` / ${tab.options[config.outOf]}`;   // "12 / 1000"
+    if (config.withK) text += ` (k = ${message.k})`;               // "0.898 (k = 10)"
+    tab.readoutValues[config.id].textContent = text;
+  }
+}
+
+// The worker repeats its last chart value on the frames in between two
+// computations, so only every `every`-th frame (and the last) carries a new
+// one: one chart point for each.
+function addChartPoint(tab, message) {
+  const config = tab.config.chart;
+  if (!config) return;
+  const value = message[config.field];
+  if (value === null || value === undefined) return;
+  if (message.iter % config.every !== 0 && message.iter !== tab.options[config.length]) return;
+  // Every tab's chart draws on the same canvas, so a hidden tab must not
+  // paint: keep its points and add them when the tab is shown.
+  if (tab === active) tab.chart.add(message.iter, value);
+  else tab.chartBacklog.push([message.iter, value]);
+}
+
+// Put a tab's chart on the shared chart canvas, or hide the canvas if the
+// tab has none.
+function showChart(tab) {
+  const config = tab.config.chart;
+  dom.chart.classList.toggle('is-hidden', !config);
+  if (!config) return;
+  dom.chart.setAttribute('aria-label', config.label);
+  if (!tab.chart) {
+    tab.chart = createKlChart(dom.chart, { iterations: tab.config.settings[config.length], marker: config.marker });
+  }
+  tab.chart.resize();                 // repaints with this tab's points
+  for (const [iter, value] of tab.chartBacklog) tab.chart.add(iter, value);
+  tab.chartBacklog.length = 0;
+}
+
+function resizeChart() {
+  if (active && active.chart) active.chart.resize();
+}
+
+
+/**********************************************
  *                Page updates                *
  **********************************************/
 
-function showPhase(next) {
-  phase = next;
-  dom.statusText.textContent = STATUS_TEXT[next] || next;
-  dom.pauseButton.disabled = !(RUNNING_PHASES.includes(next) || next === 'paused');
-  dom.pauseButton.textContent = next === 'paused' ? 'Resume' : 'Pause';
+// Fill every panel from one tab: its registry entry and its remembered state.
+function show(tab) {
+  for (const other of tabs.values()) {
+    const selected = other === tab;
+    other.button.setAttribute('aria-selected', String(selected));
+    other.button.tabIndex = selected ? 0 : -1;
+  }
+  dom.tabPanel.setAttribute('aria-labelledby', tab.button.id);
+  dom.intro.textContent = tab.config.intro;
+  dom.canvas.setAttribute('aria-label', `Animated ${tab.config.label} plot of the cells, colored by cell type`);
+
+  dom.readouts.replaceChildren(...tab.readoutRows);
+  dom.sliderList.replaceChildren(...tab.sliderRows);
+  dom.choiceList.replaceChildren(...tab.choiceGroups);
+  showStatus(tab);
+  showError(tab);
+  showChart(tab);
+
+  // The shared plot: this tab's colors, last positions and camera.
+  if (cellColors) renderer.setColors(tab.colors || cellColors);
+  renderer.setPositions(tab.positions || NO_POINTS);
+  if (tab.view) renderer.setView(tab.view);
+  else renderer.setAutoFit(true);
+  if (renderer.getView().autoFit) renderer.fitToData();
+  renderer.draw();
 }
 
-// Errors go in the banner at the top of the page, where they can be seen.
-function showError(error) {
-  phase = 'error';
+function setPhase(tab, next) {
+  tab.phase = next;
+  tab.statusText = tab.config.phases[next] || SHARED_PHASES[next] || next;
+  if (tab === active) showStatus(tab);
+}
+
+// The status line and the two buttons, from the tab's phase.
+function showStatus(tab) {
+  dom.statusText.textContent = tab.statusText;
+  dom.pauseButton.disabled = !(tab.phase in tab.config.phases || tab.phase === 'paused');
+  dom.pauseButton.textContent = tab.phase === 'paused' ? 'Resume' : 'Pause';
+  dom.restartButton.disabled = !tab.worker;
+}
+
+// A tab's run cannot go on. Remember why; the banner shows it while that tab
+// is on screen.
+function fail(tab, error) {
+  tab.phase = 'error';
+  tab.error = error.message;
+  tab.statusText = 'Stopped by an error';
+  if (tab === active) { showStatus(tab); showError(tab); }
+}
+
+// Errors go in the banner at the top of the panel, where they can be seen.
+function showError(tab) {
+  dom.errorBanner.textContent = tab.error || '';
+  dom.errorBanner.classList.toggle('is-hidden', tab.error === null);
+}
+
+// Something failed before any tab could be shown (no WebGL, for example).
+function showPageError(error) {
   dom.errorBanner.textContent = error.message;
   dom.errorBanner.classList.remove('is-hidden');
   dom.statusText.textContent = 'Stopped by an error';
-  dom.pauseButton.disabled = true;
-  dom.pauseButton.textContent = 'Pause';
 }
 
-function hideError() {
-  dom.errorBanner.classList.add('is-hidden');
+// r, g, b (0..1) for every cell, looked up from its label's "#rrggbb" color.
+function pointColors({ n, labels, colors }) {
+  const palette = colors.map((hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255));
+  const rgb = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) rgb.set(palette[labels[i]], 3 * i);
+  return rgb;
 }
 
 function buildLegend({ labelNames, colors }) {
