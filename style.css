@@ -54,10 +54,12 @@
   --intro-max-width: 62ch;
   --sidebar-width: 264px;
   --kl-chart-height: 120px;
-  /* Side of the square plot: as large as fits under the heading and the KL
-     chart (its height plus the space above it) without scrolling. */
-  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--kl-chart-height) - var(--space-3))));
+  /* Side of the square plot: as large as fits under the heading, the status
+     text, two lines of readouts (258px together) and the KL chart (its height
+     plus the space above it) without scrolling. */
+  --plot-size: min(720px, max(280px, calc(100vh - 258px - var(--kl-chart-height) - var(--space-3))));
   --slider-value-width: 4ch;    /* room for the widest slider value: "10.5" or "auto" */
+  --readout-value-width: 13ch;  /* room for the widest readout value: "0.898 (k = 10)" */
   --swatch-size: 12px;
   --tooltip-offset: 14px;       /* gap between the mouse and the tooltip */
 }
@@ -168,10 +170,16 @@ body {
   font-weight: var(--font-weight-strong);
 }
 
+/* The readouts get lines of their own under the status text, and every
+   value's box is as wide as a value ever gets. Without both, the row wraps
+   differently when a "–" turns into a number or the status text changes
+   length, and everything below it jumps. */
 .readouts {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-4);
+  width: 100%;
   margin: 0;
 }
 
@@ -183,6 +191,7 @@ body {
 .readout-label { color: var(--color-muted); }
 
 .readout-value {
+  min-width: var(--readout-value-width);
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
