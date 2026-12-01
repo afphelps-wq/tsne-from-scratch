@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Renderer demo</title>
+  <style>
+    /* A test page for src/renderer.js only. The real page's styles are in style.css. */
+    :root { --plot-background: #ffffff; --demo-border: #cccccc; }
+    body { margin: 16px; font: 15px/1.4 system-ui, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 1.3rem; }
+    p { margin: 0 0 8px; }
+    .readout { font-variant-numeric: tabular-nums; }
+    /* touch-action: none lets the renderer, not the browser, handle finger drags and pinches. */
+    .plot-canvas { display: block; width: min(100%, 640px); aspect-ratio: 1; border: 1px solid var(--demo-border); touch-action: none; }
+  </style>
+</head>
+<body>
+  <h1>Renderer demo</h1>
+  <p>2,638 random points in 5 colors. Wheel or pinch to zoom, drag to pan, double-click to fit, move the mouse over a point.</p>
+  <p><label><input type="checkbox" id="jitter" checked> Jitter (move every point a little every frame)</label></p>
+  <p class="readout" id="timing">Starting…</p>
+  <p class="readout" id="view"></p>
+  <p class="readout" id="hover">hover: none</p>
+  <canvas class="plot-canvas" id="plot"></canvas>
+
+  <script type="module">
+    import { createRenderer } from './src/renderer.js';
+
+    const N = 2638;
+    const GROUP_COLORS = [[0.12, 0.47, 0.71], [1.0, 0.5, 0.05], [0.17, 0.63, 0.17], [0.84, 0.15, 0.16], [0.58, 0.4, 0.74]];
+    const canvas = document.getElementById('plot');
+    const jitterBox = document.getElementById('jitter');
+    const timingText = document.getElementById('timing');
+    const viewText = document.getElementById('view');
+    const hoverText = document.getElementById('hover');
+
+    let renderer;
+    try {
+      renderer = createRenderer(canvas);
+    } catch (error) {
+      timingText.textContent = error.message;
+      throw error;
+    }
+
+    // Random positions in a 100 x 60 box, so "preserve the aspect ratio" has something to preserve.
+    const positions = new Float32Array(2 * N);
+    const colors = new Float32Array(3 * N);
+    for (let i = 0; i < N; i++) {
+      positions[2 * i] = Math.random() * 100 - 50;
+      positions[2 * i + 1] = Math.random() * 60 - 30;
+      colors.set(GROUP_COLORS[i % GROUP_COLORS.length], 3 * i);
+    }
+    renderer.setColors(colors);
+    renderer.setPositions(positions);
+    renderer.fitToData();
+    window.addEventListener('resize', () => renderer.resize());
+
+    let lastHover = null;       // what the renderer last reported
+    renderer.enableInteraction({
+      onHover(index, clientX, clientY) {
+        lastHover = { index, clientX, clientY };
+        hoverText.textContent = index === null
+          ? 'hover: none'
+          : `hover: point ${index} (color group ${index % GROUP_COLORS.length}), mouse at ${clientX.toFixed(0)}, ${clientY.toFixed(0)}`;
+      },
+    });
+
+    // Timing over the last 120 frames:
+    //   interval = time from one animation frame to the next (16.7 ms means 60 fps)
+    //   work     = time this page's own code took per frame (jitter + upload + draw calls)
+    const WINDOW = 120;
+    const intervals = [], work = [];
+    let last = null, frames = 0, slowFrames = 0;
+    const average = (list) => list.reduce((sum, v) => sum + v, 0) / list.length;
+
+    function frame(now) {
+      const start = performance.now();
+      if (jitterBox.checked) {
+        for (let k = 0; k < positions.length; k++) positions[k] += (Math.random() - 0.5) * 0.3;
+        renderer.setPositions(positions);
+      }
+      if (renderer.getView().autoFit) renderer.fitToData();   // what the real page does while t-SNE runs
+      renderer.draw();
+      work.push(performance.now() - start);
+
+      if (last !== null) {
+        intervals.push(now - last);
+        if (now - last > 25) slowFrames += 1;       // a frame that took 1.5x its 16.7 ms slot
+      }
+      last = now;
+      frames += 1;
+      if (intervals.length > WINDOW) intervals.shift();
+      if (work.length > WINDOW) work.shift();
+
+      if (frames % 30 === 0) {
+        const interval = average(intervals);
+        const view = renderer.getView();
+        window.demoStats = { frames, intervalMs: interval, fps: 1000 / interval, workMs: average(work), slowFrames };
+        timingText.textContent = `frame interval ${interval.toFixed(2)} ms (${(1000 / interval).toFixed(1)} fps) · `
+          + `jitter + upload + draw ${average(work).toFixed(2)} ms · ${slowFrames} slow frames of ${frames}`;
+        viewText.textContent = `view: center ${view.centerX.toFixed(2)}, ${view.centerY.toFixed(2)} · `
+          + `${view.pixelsPerUnit.toFixed(2)} px per unit · auto-fit ${view.autoFit ? 'on' : 'off'}`;
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    // For checking the renderer from the console. These do their own
+    // arithmetic from getView() on purpose, so they are a second opinion on
+    // the renderer's math rather than a copy of it.
+    window.demo = {
+      renderer, positions, N,
+      lastHover: () => lastHover,
+      // Where point `index` is on screen, in client (viewport) pixels.
+      clientOf(index) {
+        const view = renderer.getView();
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: rect.left + rect.width / 2 + (positions[2 * index] - view.centerX) * view.pixelsPerUnit,
+          y: rect.top + rect.height / 2 - (positions[2 * index + 1] - view.centerY) * view.pixelsPerUnit,
+        };
+      },
+      // The point nearest to a client position and its distance in CSS pixels, by brute force on screen.
+      nearestTo(clientX, clientY) {
+        let best = null, bestDistance = Infinity;
+        for (let i = 0; i < N; i++) {
+          const at = this.clientOf(i);
+          const distance = Math.hypot(at.x - clientX, at.y - clientY);
+          if (distance < bestDistance) { best = i; bestDistance = distance; }
+        }
+        return { index: best, distance: bestDistance };
+      },
+    };
+  </script>
+</body>
+</html>
