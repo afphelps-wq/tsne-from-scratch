@@ -5,7 +5,9 @@
 // adds and removes classes, with one exception for values that are data
 // rather than design. Each legend swatch's color (from data/meta.json) and
 // the tooltip's position (from the mouse) are handed to CSS as custom
-// properties: --swatch-color, --tooltip-x, --tooltip-y.
+// properties: --swatch-color, --tooltip-x, --tooltip-y. The two ends of the
+// neighbor-preservation color ramp go the other way: they are design, so
+// they are defined in style.css and read from there once.
 
 import { createRenderer } from './renderer.js';
 import { createKlChart } from './klChart.js';
@@ -44,6 +46,9 @@ const SLIDER_HINTS = {
 // One entry per either/or choice, drawn as a row of buttons with one pressed
 // in. As with SLIDERS, `id` is the name of the option sent to the worker;
 // `default` is the value of the option that starts selected.
+//
+// A choice marked `display: true` only changes how the picture is shown. It
+// is not sent to the worker, and picking an option does not start a new run.
 const CHOICES = [
   {
     id: 'init',
@@ -54,7 +59,32 @@ const CHOICES = [
       { value: 'pca', label: 'PCA' },
     ],
   },
+  {
+    id: 'colorBy',
+    label: 'Color by',
+    default: 'cellType',
+    display: true,
+    options: [
+      { value: 'cellType', label: 'Cell type' },
+      { value: 'preservation', label: 'Neighbor preservation' },
+    ],
+  },
 ];
+
+// "Color by: Neighbor preservation" colors each cell by how many of its k
+// nearest neighbors in the data are still among its k nearest in the picture
+// (the worker's 'preservation' message). These are its words, and the names
+// of the two custom properties in style.css that hold the ends of its color
+// ramp: `low` for a cell that kept none of its neighbors, `high` for one that
+// kept them all.
+const PRESERVATION_TEXT = {
+  readout: (mean, k) => `${mean.toFixed(2)} (k = ${k})`,
+  legendTitle: (mean) => `Neighbors kept (mean ${mean.toFixed(2)})`,
+  legendLow: (k) => `0 of ${k} kept`,
+  legendHigh: (k) => `${k} of ${k} kept`,
+  tooltip: (cellType, kept, k) => `${cellType} · ${kept} of ${k} neighbors kept`,
+};
+const PRESERVATION_RAMP = { low: '--preservation-low', high: '--preservation-high' };
 
 const ITERATIONS = 1000;
 // The iteration at which step() in tsne.js drops exaggeration from 12 to 1.
@@ -90,12 +120,18 @@ const dom = {
   iteration: document.querySelector('.iteration-value'),
   kl: document.querySelector('.kl-value'),
   trust: document.querySelector('.trust-value'),
+  preserved: document.querySelector('.preserved-value'),
   klChart: document.querySelector('.kl-chart'),
   sliderList: document.querySelector('.slider-list'),
   choiceList: document.querySelector('.choice-list'),
   pauseButton: document.querySelector('.pause-button'),
   restartButton: document.querySelector('.restart-button'),
+  cellTypeLegend: document.querySelector('.cell-type-legend'),
   legendList: document.querySelector('.legend-list'),
+  preservationLegend: document.querySelector('.preservation-legend'),
+  preservationTitle: document.querySelector('.preservation-title'),
+  rampLow: document.querySelector('.ramp-low'),
+  rampHigh: document.querySelector('.ramp-high'),
   tooltip: document.querySelector('.tooltip'),
 };
 
@@ -107,6 +143,9 @@ let renderer = null;
 let klChart = null;           // the KL-over-time chart in the status panel
 let worker = null;
 let meta = null;              // contents of data/meta.json
+let cellTypeColors = null;    // r, g, b per cell for "Color by: Cell type", from meta.json
+let ramp = null;              // { low, high }: [r, g, b] of the two ends of the preservation color ramp
+let preservation = null;      // { values, mean, k } from the worker for the current run; null until it arrives
 let runId = 0;                // id of the run the page currently wants
 let phase = 'idle';           // last phase the worker reported
 let restartTimer = null;      // pending debounced restart
@@ -125,14 +164,17 @@ async function init() {
 
   buildSliders();
   buildChoices();
+  enableChoice('colorBy', false);   // nothing to color by until a run has been scored
 
   const [loadedMeta, values] = await Promise.all([loadMeta(), loadValues()]);
   meta = loadedMeta;
   if (values.length !== meta.n * meta.d) {
     throw new Error(`data/pca50.bin holds ${values.length} numbers, but meta.json says ${meta.n} x ${meta.d}.`);
   }
-  renderer.setColors(pointColors(meta));
+  cellTypeColors = pointColors(meta);
+  ramp = { low: cssColor(PRESERVATION_RAMP.low), high: cssColor(PRESERVATION_RAMP.high) };
   buildLegend(meta);
+  showColors();
 
   worker = new Worker('src/worker.js', { type: 'module' });   // module: worker.js imports tsne.js
   worker.onmessage = onWorkerMessage;
@@ -206,6 +248,8 @@ function start() {
   dom.iteration.textContent = '–';
   dom.kl.textContent = '–';
   dom.trust.textContent = '–';
+  dom.preserved.textContent = '–';
+  setPreservation(null);          // a new run: back to cell-type colors until it has been scored
   klChart.reset();                // a new run: an empty chart
   renderer.setAutoFit(true);      // a new run: follow the data until the user takes over
   worker.postMessage({
@@ -240,6 +284,10 @@ function onWorkerMessage({ data: message }) {
       break;
     case 'metrics':
       dom.trust.textContent = `${message.trustworthiness.toFixed(3)} (k = ${message.k})`;
+      break;
+    case 'preservation':
+      dom.preserved.textContent = PRESERVATION_TEXT.readout(message.mean, message.k);
+      setPreservation({ values: message.values, mean: message.mean, k: message.k });
       break;
     case 'error':
       showError(new Error(message.message));
@@ -342,7 +390,7 @@ function buildChoices() {
         value: option.value,
         checked: option.value === config.default,
       });
-      input.addEventListener('change', restartSoon);
+      input.addEventListener('change', config.display ? showColors : restartSoon);
       const optionLabel = element('label', 'choice-option', option.label);
       optionLabel.htmlFor = input.id;
       options.append(input, optionLabel);
@@ -357,13 +405,29 @@ function buildChoices() {
   }
 }
 
-// { init: 'pca' }: the value of the selected option of every choice.
+// { init: 'pca' }: the value of the selected option of every choice that is
+// sent to the worker (so not the `display` ones).
 function choiceValues() {
   const values = {};
-  for (const [id, inputs] of Object.entries(choices)) {
-    values[id] = inputs.find((input) => input.checked).value;
+  for (const { id, display } of CHOICES) {
+    if (!display) values[id] = choiceValue(id);
   }
   return values;
+}
+
+// The value of the selected option of one choice.
+function choiceValue(id) {
+  return choices[id].find((input) => input.checked).value;
+}
+
+// Switch a whole choice on or off. Switched off, it also goes back to its
+// default option.
+function enableChoice(id, enabled) {
+  const config = CHOICES.find((choice) => choice.id === id);
+  for (const input of choices[id]) {
+    input.disabled = !enabled;
+    if (!enabled) input.checked = input.value === config.default;
+  }
 }
 
 
@@ -401,6 +465,60 @@ function buildLegend({ labelNames, colors }) {
   }));
 }
 
+// The worker's neighbor-preservation scores for the current run arrived, or
+// (null) a new run began and there are none yet. "Color by" can only be
+// switched while there are scores to color by.
+function setPreservation(next) {
+  preservation = next;
+  enableChoice('colorBy', next !== null);
+  showColors();
+}
+
+// Is the picture colored by neighbor preservation right now?
+function showsPreservation() {
+  return preservation !== null && choiceValue('colorBy') === 'preservation';
+}
+
+// Color the points the way "Color by" says, and show the legend that goes
+// with those colors.
+function showColors() {
+  const byPreservation = showsPreservation();
+  renderer.setColors(byPreservation ? rampColors(preservation.values, ramp) : cellTypeColors);
+  renderer.draw();
+
+  dom.cellTypeLegend.classList.toggle('is-hidden', byPreservation);
+  dom.preservationLegend.classList.toggle('is-hidden', !byPreservation);
+  if (byPreservation) {
+    dom.preservationTitle.textContent = PRESERVATION_TEXT.legendTitle(preservation.mean);
+    dom.rampLow.textContent = PRESERVATION_TEXT.legendLow(preservation.k);
+    dom.rampHigh.textContent = PRESERVATION_TEXT.legendHigh(preservation.k);
+  }
+}
+
+// r, g, b (0..1) for every cell from its score: the `low` color at 0, the
+// `high` color at 1 and, in between, a straight-line mix of the two. The
+// legend's bar is a CSS gradient between the same two colors, which mixes
+// them the same way.
+function rampColors(values, { low, high }) {
+  const rgb = new Float32Array(3 * values.length);
+  for (let i = 0; i < values.length; i++) {
+    for (let c = 0; c < 3; c++) rgb[3 * i + c] = low[c] + (high[c] - low[c]) * values[i];
+  }
+  return rgb;
+}
+
+// [r, g, b] (0..1) of a color that style.css defines as a custom property.
+// A 1 x 1 2D canvas turns any CSS color text ("#fff", "rgb(...)", a color
+// name) into numbers: the browser does the parsing. (src/renderer.js reads
+// the plot background the same way.)
+function cssColor(variable) {
+  const context = document.createElement('canvas').getContext('2d');
+  context.fillStyle = getComputedStyle(dom.canvas).getPropertyValue(variable).trim();
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+  return [r / 255, g / 255, b / 255];
+}
+
 // Called by the renderer at most once per frame: the point under the mouse
 // (or null) and where the mouse is.
 function showTooltip(index, clientX, clientY) {
@@ -408,11 +526,20 @@ function showTooltip(index, clientX, clientY) {
     dom.tooltip.classList.add('is-hidden');
     return;
   }
-  dom.tooltip.textContent = meta.labelNames[meta.labels[index]];
+  dom.tooltip.textContent = tooltipText(index);
   dom.tooltip.style.setProperty('--tooltip-x', `${clientX}px`);
   dom.tooltip.style.setProperty('--tooltip-y', `${clientY}px`);
   dom.tooltip.classList.toggle('is-flipped', clientX > window.innerWidth / 2);   // keep it inside the window
   dom.tooltip.classList.remove('is-hidden');
+}
+
+// "CD4 T cells", or "CD4 T cells · 7 of 10 neighbors kept" while the picture
+// is colored by neighbor preservation.
+function tooltipText(index) {
+  const cellType = meta.labelNames[meta.labels[index]];
+  if (!showsPreservation()) return cellType;
+  const { values, k } = preservation;
+  return PRESERVATION_TEXT.tooltip(cellType, Math.round(values[index] * k), k);
 }
 
 // A new element with a class and, optionally, text.

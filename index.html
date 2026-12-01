@@ -23,6 +23,7 @@
           <div class="readout"><dt class="readout-label">Iteration</dt><dd class="readout-value iteration-value">–</dd></div>
           <div class="readout"><dt class="readout-label">KL divergence</dt><dd class="readout-value kl-value">–</dd></div>
           <div class="readout"><dt class="readout-label">Trustworthiness</dt><dd class="readout-value trust-value">–</dd></div>
+          <div class="readout"><dt class="readout-label">Mean neighbors kept</dt><dd class="readout-value preserved-value">–</dd></div>
         </dl>
         <canvas class="kl-chart" role="img" aria-label="Line chart of KL divergence at each iteration of the current run"></canvas>
       </section>
@@ -41,9 +42,17 @@
         </div>
       </section>
 
+      <!-- One legend per "Color by" option. main.js shows the one in use and hides the other. -->
       <section class="legend-panel">
-        <h2 class="panel-title">Cell types</h2>
-        <ul class="legend-list"><!-- built by main.js from data/meta.json --></ul>
+        <div class="cell-type-legend">
+          <h2 class="panel-title">Cell types</h2>
+          <ul class="legend-list"><!-- built by main.js from data/meta.json --></ul>
+        </div>
+        <div class="preservation-legend is-hidden">
+          <h2 class="panel-title preservation-title">Neighbors kept</h2>
+          <div class="ramp-bar"></div>
+          <p class="ramp-labels"><span class="ramp-low"></span><span class="ramp-high"></span></p>
+        </div>
       </section>
     </div>
   </main>

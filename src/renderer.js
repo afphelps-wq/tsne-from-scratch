@@ -1,7 +1,7 @@
 // Draws N colored points with raw WebGL 1. No libraries.
 //
 //   const renderer = createRenderer(canvas);   // throws an Error if WebGL is unavailable
-//   renderer.setColors(rgb);      // Float32Array(3N): r, g, b (0..1) per point. Call once.
+//   renderer.setColors(rgb);      // Float32Array(3N): r, g, b (0..1) per point. Call again to recolor.
 //   renderer.setPositions(xy);    // Float32Array(2N): x, y per point, in any units. Per frame.
 //   renderer.fitToData();         // move the view so every point is visible
 //   renderer.draw();              // paint one frame

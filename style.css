@@ -16,6 +16,10 @@
   --color-tooltip-text: #ffffff;
   --color-tooltip-surface: #1c1c1a;
   --plot-background: #ffffff;   /* src/renderer.js reads this for the WebGL background */
+  /* "Color by: Neighbor preservation". src/main.js reads these two and mixes
+     them for the cells in between. */
+  --preservation-low: #d7301f;  /* a cell that kept none of its neighbors */
+  --preservation-high: #d9d9d9; /* a cell that kept all of them */
 
   /* Fonts */
   --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -310,6 +314,8 @@ body {
 }
 
 .choice-option {
+  display: grid;
+  place-items: center;          /* a short label stays centered beside one that wraps onto two lines */
   padding: var(--space-2) var(--space-3);
   text-align: center;
   cursor: pointer;
@@ -387,6 +393,24 @@ body {
   height: var(--swatch-size);
   border-radius: var(--radius-round);
   background: var(--swatch-color);
+}
+
+/* The legend for "Color by: Neighbor preservation": a bar that fades from
+   the low color to the high color, with a label under each end. */
+.ramp-bar {
+  height: var(--swatch-size);
+  border: var(--border);
+  border-radius: var(--radius-small);
+  background: linear-gradient(to right, var(--preservation-low), var(--preservation-high));
+}
+
+.ramp-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-small);
+  color: var(--color-muted);
 }
 
 
