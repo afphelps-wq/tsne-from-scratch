@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeP } from '../tsne.js';
+import { computeP } from '../src/tsne.js';
 
 // Small seeded PRNG (mulberry32) so the test data is the same every run.
 function mulberry32(seed) {
