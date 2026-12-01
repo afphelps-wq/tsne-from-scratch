@@ -49,9 +49,10 @@
   --page-max-width: 1040px;
   --intro-max-width: 62ch;
   --sidebar-width: 264px;
-  /* Side of the square plot: as large as fits under the heading without scrolling. */
-  --plot-size: min(720px, max(280px, calc(100vh - 230px)));
   --kl-chart-height: 120px;
+  /* Side of the square plot: as large as fits under the heading and the KL
+     chart (its height plus the space above it) without scrolling. */
+  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--kl-chart-height) - var(--space-3))));
   --swatch-size: 12px;
   --tooltip-offset: 14px;       /* gap between the mouse and the tooltip */
 }
