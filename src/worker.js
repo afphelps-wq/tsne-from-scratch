@@ -14,13 +14,19 @@
 //   page -> worker
 //     { type: 'data', n, d, values }
 //         values: Float32Array(n * d), the contents of data/pca50.bin. Sent once.
-//     { type: 'start', runId, perplexity, iterations, seed, learningRate }
+//     { type: 'start', runId, perplexity, iterations, seed, learningRate, init }
 //         learningRate is optional: leave it out for tsne.js's automatic choice.
+//         init is optional and says where the points start:
+//           'random' (the default): tsne.js's small random cloud, made from seed
+//           'pca': the data's first two columns (PC1 and PC2), shrunk to the
+//                  same size as that cloud. seed is not used.
 //     { type: 'pause' }   { type: 'resume' }   { type: 'stop' }
 //
 //   worker -> page
 //     { type: 'status', runId, phase, progress }
-//         phase: 'neighbors' | 'optimizing' | 'paused' | 'scoring' | 'done' | 'stopped'
+//         phase: 'neighbors' | 'initial' | 'optimizing' | 'paused' | 'scoring' | 'done' | 'stopped'
+//         'initial' is sent only for init: 'pca', while the starting picture
+//         is held on screen (PCA_HOLD_MS) before optimizing starts
 //         progress: 0..1 during 'neighbors', otherwise null
 //     { type: 'frame', runId, iter, kl, positions }
 //         positions: Float32Array(2n) = [x0, y0, x1, y1, ...], transferred
@@ -43,6 +49,9 @@ import {
 const KL_EVERY = 25;        // KL is a full extra pass over all pairs: compute it rarely
 const ROWS_PER_SLICE = 32;  // neighbor rows solved between checkpoints (about 25 ms)
 const TRUST_K = 10;         // neighborhood size for the final trustworthiness score
+const INIT_STD = 1e-4;      // spread of the starting layout: initY in tsne.js uses 1e-4 x randn
+const PCA_HOLD_MS = 1000;   // how long the PCA starting picture stays up before optimizing starts
+const HOLD_SLICE_MS = 50;   // that wait is cut into slices this long, with a checkpoint after each
 
 
 /**********************************************
@@ -75,6 +84,20 @@ async function checkpoint(runId) {
 function releasePause() {
   paused = false;
   if (unpause) { const resume = unpause; unpause = null; resume(); }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Wait about `ms` milliseconds while a picture stays on screen. The wait is
+// cut into short slices with a checkpoint after each, so pause, stop and
+// restart work during it just as they do between iterations. Time spent
+// paused does not count. Returns false if the run was cancelled.
+async function hold(runId, ms) {
+  for (let waited = 0; waited < ms; waited += HOLD_SLICE_MS) {
+    await sleep(Math.min(HOLD_SLICE_MS, ms - waited));
+    if (!(await checkpoint(runId))) return false;
+  }
+  return true;
 }
 
 function status(runId, phase, progress = null) {
@@ -161,14 +184,17 @@ function setData({ n, d, values }) {
   }
 }
 
-async function execute({ runId, perplexity, iterations, seed, learningRate }) {
+async function execute({ runId, perplexity, iterations, seed, learningRate, init = 'random' }) {
   if (!cache.X) throw new Error(cache.problem || 'No data has been sent to the worker yet.');
   const X = cache.X;
-  checkSettings(X.length, perplexity, iterations, seed, learningRate);
+  checkSettings(X.length, perplexity, iterations, seed, learningRate, init);
 
   // step() works out its own learning rate unless it is given one.
   const stepOptions = learningRate === undefined ? {} : { learningRate };
-  const Y = await embed(runId, X, perplexity, iterations, seed, stepOptions);
+  // Where the points start. Built before the neighbor search, so a problem
+  // with the PCA layout is reported at once and not a few seconds later.
+  const startY = init === 'pca' ? pcaY(X) : initY(X.length, seed);
+  const Y = await embed(runId, X, perplexity, iterations, startY, stepOptions, init);
   if (!Y) return;                         // cancelled
 
   await score(runId, X, Y);
@@ -176,19 +202,22 @@ async function execute({ runId, perplexity, iterations, seed, learningRate }) {
 
 // Its own function so that no variable still points at P once it returns:
 // score() can then really free P before it builds its own N x N matrices.
-async function embed(runId, X, perplexity, iterations, seed, stepOptions) {
+async function embed(runId, X, perplexity, iterations, startY, stepOptions, init) {
   const P = await affinities(runId, X, perplexity);
   if (!P) return null;
-  return optimize(runId, P, X.length, iterations, seed, stepOptions);
+  return optimize(runId, P, startY, iterations, stepOptions, init);
 }
 
-function checkSettings(n, perplexity, iterations, seed, learningRate) {
+function checkSettings(n, perplexity, iterations, seed, learningRate, init) {
   if (!(Number.isInteger(iterations) && iterations > 0)) {
     throw new RangeError(`iterations must be a positive integer, got ${iterations}`);
   }
   if (!Number.isInteger(seed)) throw new RangeError(`seed must be an integer, got ${seed}`);
   if (learningRate !== undefined && !(Number.isFinite(learningRate) && learningRate > 0)) {
     throw new RangeError(`learningRate must be a positive number, got ${learningRate}`);
+  }
+  if (init !== 'random' && init !== 'pca') {
+    throw new RangeError(`init must be 'random' or 'pca', got ${JSON.stringify(init)}`);
   }
   // Same rule as computeP in tsne.js, which this worker steps around (see top).
   if (!(perplexity > 1 && perplexity < n / 3)) {
@@ -225,19 +254,57 @@ async function affinities(runId, X, perplexity) {
   return P;
 }
 
-// The low-D side: the loop from runTSNE, one iteration per slice. Returns the
-// final positions, or null if the run was cancelled.
-async function optimize(runId, P, N, iterations, seed, stepOptions) {
+// The starting layout for init: 'pca'. The data is already PCA coordinates,
+// so its first two columns are PC1 and PC2: use them as x and y. Center each
+// axis, then shrink both by the same factor so that x (PC1) has standard
+// deviation INIT_STD. That is the size of initY's random cloud, and it is
+// what scikit-learn does for init='pca'. One factor for both axes keeps the
+// shape of the PCA picture.
+function pcaY(X) {
+  const N = X.length;
+  if (X[0].length < 2) throw new RangeError(`init 'pca' needs at least 2 columns, and the data has ${X[0].length}`);
+
+  let meanX = 0, meanY = 0;
+  for (let i = 0; i < N; i++) { meanX += X[i][0]; meanY += X[i][1]; }
+  meanX /= N; meanY /= N;
+
+  let sumSquares = 0;                     // of PC1 around its mean
+  for (let i = 0; i < N; i++) sumSquares += (X[i][0] - meanX) ** 2;
+  const std = Math.sqrt(sumSquares / N);  // divided by N, not N - 1, as numpy's std does
+  if (!(std > 0)) throw new RangeError("init 'pca' needs a first column that is not the same for every row");
+
+  const scale = INIT_STD / std;
+  const Y = new Float64Array(2 * N);
+  for (let i = 0; i < N; i++) {
+    Y[2 * i] = (X[i][0] - meanX) * scale;
+    Y[2 * i + 1] = (X[i][1] - meanY) * scale;
+  }
+  return Y;
+}
+
+// The low-D side: the loop from runTSNE, one iteration per slice, starting
+// from startY. Returns the final positions, or null if the run was cancelled.
+async function optimize(runId, P, startY, iterations, stepOptions, init) {
+  const N = startY.length / 2;
   const state = {
-    Y: initY(N, seed),
+    Y: startY,
     update: new Float64Array(2 * N),
     gains: new Float64Array(2 * N).fill(1),
     iter: 0,
   };
   let kl = null;
 
-  status(runId, 'optimizing');
-  postFrame(runId, state, kl);            // the starting cloud
+  if (init === 'pca') {
+    // Leave the PCA picture up for a moment, so the viewer sees where the
+    // points start before t-SNE pulls them apart.
+    status(runId, 'initial');
+    postFrame(runId, state, kl);          // the PCA picture
+    if (!(await hold(runId, PCA_HOLD_MS))) return null;
+    status(runId, 'optimizing');
+  } else {
+    status(runId, 'optimizing');
+    postFrame(runId, state, kl);          // the starting cloud
+  }
 
   while (state.iter < iterations) {
     step(P, state, stepOptions);

@@ -23,6 +23,21 @@ const SLIDERS = [
   { id: 'learningRate', label: 'Learning rate', min: 10, max: 500, step: 5, default: 55, auto: true },
 ];
 
+// One entry per either/or choice, drawn as a row of buttons with one pressed
+// in. As with SLIDERS, `id` is the name of the option sent to the worker;
+// `default` is the value of the option that starts selected.
+const CHOICES = [
+  {
+    id: 'init',
+    label: 'Start from',
+    default: 'random',
+    options: [
+      { value: 'random', label: 'Random' },
+      { value: 'pca', label: 'PCA' },
+    ],
+  },
+];
+
 const ITERATIONS = 1000;
 // The iteration at which step() in tsne.js drops exaggeration from 12 to 1.
 // It is step()'s exaggerationIters default, so it must match tsne.js.
@@ -34,13 +49,14 @@ const RESTART_DELAY_MS = 300;   // wait this long after the last slider movement
 // The text shown for each phase the worker reports.
 const STATUS_TEXT = {
   neighbors: 'Computing neighbors...',
+  initial: 'Starting layout (PCA)',
   optimizing: 'Optimizing the layout...',
   paused: 'Paused',
   scoring: 'Scoring the result...',
   done: 'Done',
   stopped: 'Stopped',
 };
-const RUNNING_PHASES = ['neighbors', 'optimizing', 'scoring'];
+const RUNNING_PHASES = ['neighbors', 'initial', 'optimizing', 'scoring'];
 
 // The dashed vertical line on the KL chart, and the text beside it.
 const KL_CHART_MARKER = { iter: EXAGGERATION_ITERS, label: 'early exaggeration ends' };
@@ -58,6 +74,7 @@ const dom = {
   trust: document.querySelector('.trust-value'),
   klChart: document.querySelector('.kl-chart'),
   sliderList: document.querySelector('.slider-list'),
+  choiceList: document.querySelector('.choice-list'),
   pauseButton: document.querySelector('.pause-button'),
   restartButton: document.querySelector('.restart-button'),
   legendList: document.querySelector('.legend-list'),
@@ -76,6 +93,7 @@ let runId = 0;                // id of the run the page currently wants
 let phase = 'idle';           // last phase the worker reported
 let restartTimer = null;      // pending debounced restart
 const sliders = {};           // id -> { input, output, autoBox } for the generated controls
+const choices = {};           // id -> the radio inputs of a generated choice, one per option
 
 init().catch(showError);
 
@@ -88,6 +106,7 @@ async function init() {
   new ResizeObserver(() => klChart.resize()).observe(dom.klChart);
 
   buildSliders();
+  buildChoices();
 
   const [loadedMeta, values] = await Promise.all([loadMeta(), loadValues()]);
   meta = loadedMeta;
@@ -171,11 +190,13 @@ function start() {
   dom.trust.textContent = '–';
   klChart.reset();                // a new run: an empty chart
   renderer.setAutoFit(true);      // a new run: follow the data until the user takes over
-  worker.postMessage({ type: 'start', runId, iterations: ITERATIONS, seed: SEED, ...sliderValues() });
+  worker.postMessage({
+    type: 'start', runId, iterations: ITERATIONS, seed: SEED, ...sliderValues(), ...choiceValues(),
+  });
 }
 
-// A slider moved. Restart, but not on every pixel of the drag: wait until the
-// slider has been still for RESTART_DELAY_MS.
+// A control changed. Restart, but not on every pixel of a slider drag: wait
+// until the controls have been still for RESTART_DELAY_MS.
 function restartSoon() {
   clearTimeout(restartTimer);
   restartTimer = setTimeout(start, RESTART_DELAY_MS);
@@ -261,6 +282,49 @@ function sliderValues() {
   const values = {};
   for (const [id, { input, autoBox }] of Object.entries(sliders)) {
     if (!(autoBox && autoBox.checked)) values[id] = Number(input.value);
+  }
+  return values;
+}
+
+// Build one segmented control per CHOICES entry: a group of radio buttons,
+// one per option. style.css hides the round buttons and draws their labels
+// as the segments, so the keyboard and screen readers still get real radios.
+function buildChoices() {
+  for (const config of CHOICES) {
+    const labelId = `choice-${config.id}-label`;
+    const label = element('span', 'choice-label', config.label);
+    label.id = labelId;
+
+    const options = element('div', 'choice-options');
+    choices[config.id] = config.options.map((option) => {
+      const input = element('input', 'choice-input');
+      Object.assign(input, {
+        id: `choice-${config.id}-${option.value}`,
+        type: 'radio',
+        name: `choice-${config.id}`,     // radios that share a name: picking one unpicks the others
+        value: option.value,
+        checked: option.value === config.default,
+      });
+      input.addEventListener('change', restartSoon);
+      const optionLabel = element('label', 'choice-option', option.label);
+      optionLabel.htmlFor = input.id;
+      options.append(input, optionLabel);
+      return input;
+    });
+
+    const group = element('div', 'choice');
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-labelledby', labelId);
+    group.append(label, options);
+    dom.choiceList.append(group);
+  }
+}
+
+// { init: 'pca' }: the value of the selected option of every choice.
+function choiceValues() {
+  const values = {};
+  for (const [id, inputs] of Object.entries(choices)) {
+    values[id] = inputs.find((input) => input.checked).value;
   }
   return values;
 }

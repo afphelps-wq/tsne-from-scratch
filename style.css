@@ -225,7 +225,8 @@ body {
    Controls
    ========================================================================== */
 .controls-panel,
-.slider-list {
+.slider-list,
+.choice-list {
   display: grid;
   gap: var(--space-4);
   align-content: start;
@@ -263,6 +264,59 @@ body {
 .slider-auto-input {
   margin: 0;
   accent-color: var(--color-accent);
+}
+
+/* A choice is a group of radio buttons drawn as one segmented control: the
+   round buttons are hidden and each label is a segment. The selected
+   segment is the label that follows the checked radio. */
+.choice {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.choice-label { font-weight: var(--font-weight-strong); }
+
+.choice-options {
+  position: relative;           /* keeps the hidden radios inside this box */
+  display: grid;
+  grid-auto-flow: column;       /* one row, */
+  grid-auto-columns: 1fr;       /* every segment the same width */
+  background: var(--color-surface);
+  border: var(--border);
+  border-radius: var(--radius-small);
+  overflow: hidden;             /* clips the end segments to the rounded corners */
+}
+
+/* Hidden from the eye only: still focusable, still read out. */
+.choice-input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.choice-option {
+  padding: var(--space-2) var(--space-3);
+  text-align: center;
+  cursor: pointer;
+}
+
+.choice-option:not(:last-child) { border-right: var(--border); }
+
+.choice-input:checked + .choice-option {
+  background: var(--color-accent);
+  color: var(--color-surface);
+}
+
+/* Keyboard focus is on a hidden radio, so show the ring around the whole
+   control. (With radios, the focused option is also the selected one.) */
+.choice-options:has(.choice-input:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-gap);
+}
+
+.choice-input:disabled + .choice-option {
+  opacity: var(--opacity-disabled);
+  cursor: default;
 }
 
 .button-row {

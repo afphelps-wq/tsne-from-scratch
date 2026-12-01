@@ -7,6 +7,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   runTSNE, squaredDistances, toRows, trustworthiness, mulberry32, randn,
+  computeP, symmetrize, step,
 } from '../src/tsne.js';
 
 // worker.js keeps a MessageChannel open so it can yield between slices of
@@ -224,4 +225,132 @@ test('bad settings and bad data come back as error messages', { timeout: 30000 }
   send(startMsg(11, { iterations: 30 }));
   seen = await readUntil(isPhase('done'));
   assert.equal(seen.findLast((m) => m.type === 'frame').iter, 30);
+});
+
+
+/**********************************************
+ *        Starting layout: init 'pca'         *
+ **********************************************/
+
+const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+const std = (values) => { const m = mean(values); return Math.sqrt(mean(values.map((v) => (v - m) ** 2))); };
+const argMax = (values) => values.indexOf(Math.max(...values));
+const argMin = (values) => values.indexOf(Math.min(...values));
+const pc1 = X.map((row) => row[0]);
+const pc2 = X.map((row) => row[1]);
+
+test("init 'pca' starts from PC1 and PC2 at initY's scale, holds that picture, then optimizes as usual", { timeout: 30000 }, async () => {
+  cursor = inbox.length;
+  send(startMsg(30, { init: 'pca', iterations: 30 }));
+  let seen = await readUntil((m) => m.type === 'frame');
+  const first = seen.at(-1);
+  assert.equal(first.iter, 0);
+  assert.equal(first.kl, null);
+  assert.deepEqual(seen.filter((m) => m.type === 'status').at(-1),
+    { type: 'status', runId: 30, phase: 'initial', progress: null });
+
+  const xs = Array.from({ length: N }, (_, i) => first.positions[2 * i]);
+  const ys = Array.from({ length: N }, (_, i) => first.positions[2 * i + 1]);
+
+  // x is PC1 and y is PC2: the same cells at the ends, and the same order in between.
+  assert.equal(argMax(xs), argMax(pc1), 'the cell with the largest PC1 has the largest x');
+  assert.equal(argMin(xs), argMin(pc1));
+  assert.equal(argMax(ys), argMax(pc2));
+  const byPc1 = Array.from({ length: N }, (_, i) => i).sort((a, b) => pc1[a] - pc1[b]);
+  assert.ok(byPc1.every((cell, rank) => rank === 0 || xs[cell] >= xs[byPc1[rank - 1]]), 'x keeps the order of PC1');
+
+  // Centered, x has standard deviation 1e-4 (within 1%), and y was shrunk by
+  // the same factor, so the picture keeps the shape PCA gave it.
+  assert.ok(Math.abs(mean(xs)) < 1e-8 && Math.abs(mean(ys)) < 1e-8, 'centered on 0');
+  assert.ok(Math.abs(std(xs) / 1e-4 - 1) < 0.01, `x standard deviation is ${std(xs)}, not 1e-4`);
+  assert.ok(Math.abs((std(ys) / std(xs)) / (std(pc2) / std(pc1)) - 1) < 1e-4, 'one scale factor for both axes');
+
+  // The picture is held: a moment later there is still no frame after it.
+  await sleep(200);
+  assert.ok(!inbox.slice(cursor).some((m) => m.type === 'frame'), 'no iteration runs while the PCA picture is held');
+
+  // Then the run goes on as usual: 'optimizing' after 'initial', one frame per iteration.
+  seen = seen.concat(await readUntil(isPhase('done')));
+  assert.ok(seen.every((m) => m.runId === 30));
+  const phases = seen.filter((m) => m.type === 'status' && m.phase !== 'neighbors').map((m) => m.phase);
+  assert.deepEqual(phases.filter((p, i) => p !== phases[i - 1]), ['initial', 'optimizing', 'scoring', 'done']);
+  const frames = seen.filter((m) => m.type === 'frame');
+  assert.deepEqual(frames.map((f) => f.iter), Array.from({ length: 31 }, (_, i) => i));
+
+  // Same result as stepping tsne.js by hand from the same starting layout,
+  // built here from its definition. (The worker's starting numbers can differ
+  // from these in the last bit, so compare with a tolerance far below
+  // anything visible.)
+  const scale = 1e-4 / std(pc1);
+  const state = {
+    Y: Float64Array.from({ length: 2 * N }, (_, k) => (k % 2 === 0 ? pc1[k >> 1] - mean(pc1) : pc2[k >> 1] - mean(pc2)) * scale),
+    update: new Float64Array(2 * N),
+    gains: new Float64Array(2 * N).fill(1),
+    iter: 0,
+  };
+  const P = symmetrize(computeP(X, 10));
+  for (let t = 0; t < 30; t++) step(P, state);
+  const last = frames.at(-1).positions;
+  const span = Math.max(...state.Y) - Math.min(...state.Y);
+  const worst = Math.max(...Array.from(last, (value, k) => Math.abs(value - state.Y[k])));
+  assert.ok(worst <= 1e-5 * span, `largest difference from the hand-stepped run is ${worst}, on a layout ${span} wide`);
+
+  // ...and it is not the random start's result.
+  assert.notDeepEqual(last, new Float32Array(runTSNE(X, { perplexity: 10, iterations: 30, seed: 7 }).Y));
+});
+
+test('pause, resume and restart work while the PCA picture is held', { timeout: 30000 }, async () => {
+  cursor = inbox.length;
+  send(startMsg(31, { init: 'pca', iterations: FOREVER }));
+  await readUntil((m) => m.type === 'frame');
+
+  send({ type: 'pause' });
+  assert.deepEqual(inbox.at(-1), { type: 'status', runId: 31, phase: 'paused', progress: null });
+  const whilePaused = inbox.length;
+  await sleep(150);
+  assert.equal(inbox.length, whilePaused, 'nothing is sent while paused');
+
+  send({ type: 'resume' });
+  assert.deepEqual(inbox.at(-1), { type: 'status', runId: 31, phase: 'initial', progress: null },
+    'resume reports the phase it went back to');
+
+  // A new start during the hold replaces the run, and a random start right
+  // after a PCA one is exactly the run it always was.
+  cursor = inbox.length;
+  send(startMsg(32, { init: 'random', iterations: 30 }));
+  const seen = await readUntil(isPhase('done'));
+  assert.ok(seen.every((m) => m.runId === 32), 'run 31 goes quiet the moment run 32 is requested');
+  assert.ok(!seen.some(isPhase('initial')), "no 'initial' phase for a random start");
+  assert.deepEqual(seen.findLast((m) => m.type === 'frame').positions,
+    new Float32Array(runTSNE(X, { perplexity: 10, iterations: 30, seed: 7 }).Y));
+});
+
+test("an unknown init, or data that 'pca' cannot use, comes back as an error message", { timeout: 30000 }, async () => {
+  cursor = inbox.length;
+  send(startMsg(33, { init: 'banana' }));
+  let seen = await readUntil(isError);
+  assert.equal(seen.at(-1).runId, 33);
+  assert.match(seen.at(-1).message, /init must be 'random' or 'pca', got "banana"/);
+
+  // One column: there is no PC2 to put on the y axis.
+  send({ type: 'data', n: N, d: 1, values: flat.slice(0, N) });
+  send(startMsg(34, { init: 'pca' }));
+  seen = await readUntil(isError);
+  assert.equal(seen.at(-1).runId, 34);
+  assert.match(seen.at(-1).message, /init 'pca' needs at least 2 columns/);
+
+  // A first column that never changes cannot be scaled to a standard deviation of 1e-4.
+  const constantFirst = flat.slice();
+  for (let i = 0; i < N; i++) constantFirst[i * D] = 5;
+  send({ type: 'data', n: N, d: D, values: constantFirst });
+  send(startMsg(35, { init: 'pca' }));
+  seen = await readUntil(isError);
+  assert.equal(seen.at(-1).runId, 35);
+  assert.match(seen.at(-1).message, /init 'pca' needs a first column that is not the same for every row/);
+
+  // Good data again, and the worker is usable.
+  sendData();
+  send(startMsg(36, { init: 'pca', iterations: 1 }));
+  seen = await readUntil(isPhase('done'));
+  assert.equal(seen.findLast((m) => m.type === 'frame').iter, 1);
 });
