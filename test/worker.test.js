@@ -7,8 +7,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   runTSNE, squaredDistances, toRows, trustworthiness, mulberry32, randn,
-  computeP, symmetrize, step, initY, computeQ, klDivergence,
+  computeP, symmetrize, step, initY, computeQ, klDivergence, knnIndices,
 } from '../src/tsne.js';
+import { perCellPreservation } from '../src/preservation.js';
 
 // worker.js keeps a MessageChannel open so it can yield between slices of
 // work. In Node an open port keeps the process alive, so remember each one
@@ -470,4 +471,44 @@ test('lateExaggeration 4 pulls three blobs tighter than standard t-SNE does', { 
     `each blob should be smaller: within-blob spread ${tight.within} against ${plain.within}`);
   assert.ok(tight.ratio < plain.ratio,
     `and smaller compared with the gaps between blobs: within / between ${tight.ratio} against ${plain.ratio}`);
+});
+
+
+/**********************************************
+ *   Per-cell neighbor preservation (score)   *
+ **********************************************/
+
+test("scoring also posts each cell's neighbor preservation, or nothing while perCellPreservation throws", { timeout: 30000 }, async () => {
+  // What the worker should send, worked out here from the same pieces.
+  // perCellPreservation starts life as a stub that throws ('TODO: implement').
+  // This test holds either way: with the stub the worker must post nothing,
+  // and once the function is written it must post exactly what it returns.
+  const reference = runTSNE(X, { perplexity: 10, iterations: 60, seed: 7 });
+  const knnHigh = knnIndices(squaredDistances(X), 10);
+  const knnLow = knnIndices(squaredDistances(toRows(reference.Y)), 10);
+  let expected = null;
+  try { expected = perCellPreservation(knnHigh, knnLow); } catch { /* still the stub */ }
+
+  cursor = inbox.length;
+  send(startMsg(60));
+  const seen = await readUntil(isPhase('done'));
+  const posted = seen.filter((m) => m.type === 'preservation');
+
+  if (expected === null) {
+    assert.equal(posted.length, 0, 'nothing is posted while perCellPreservation throws');
+  } else {
+    assert.equal(posted.length, 1);
+    const [message] = posted;
+    assert.equal(message.runId, 60);
+    assert.equal(message.k, 10);
+    assert.ok(message.values instanceof Float32Array);
+    assert.deepEqual(message.values, Float32Array.from(expected));
+    assert.ok(Math.abs(message.mean - mean(Array.from(expected))) < 1e-12, `mean ${message.mean}`);
+    assert.ok(seen.findIndex((m) => m.type === 'metrics') < seen.indexOf(message), "it comes after 'metrics'");
+  }
+
+  // Either way the run is scored and finishes as it always did.
+  assert.equal(seen.filter((m) => m.type === 'metrics').length, 1);
+  assert.deepEqual(seen.at(-1), { type: 'status', runId: 60, phase: 'done', progress: null });
+  assert.deepEqual(seen.findLast((m) => m.type === 'frame').positions, new Float32Array(reference.Y));
 });

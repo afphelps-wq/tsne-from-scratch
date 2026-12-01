@@ -37,6 +37,14 @@
 //         kl: null until the first KL computation (iteration 25). Always
 //         measured against plain P, whatever the exaggeration.
 //     { type: 'metrics', runId, trustworthiness, k }
+//     { type: 'preservation', runId, values, mean, k }
+//         values: Float32Array(n), transferred. values[i] is the share of cell
+//         i's k nearest neighbors in the data that are also among its k
+//         nearest neighbors in the finished picture: 0 = all of them lost,
+//         1 = all of them kept. mean: the average of values.
+//         Sent once per run, after 'metrics'. Not sent at all if
+//         perCellPreservation (preservation.js) throws, which it does while
+//         it is still a stub: the run finishes without it.
 //     { type: 'error', runId, message }
 //
 // Memory: one N x N matrix of doubles is 56 MB at N = 2,638. tsne.js needs
@@ -48,12 +56,14 @@
 import {
   squaredDistances, findBeta, symmetrize,
   initY, step, computeQ, klDivergence,
-  toRows, trustworthiness,
+  toRows, knnIndices, trustworthiness,
 } from './tsne.js';
+import { perCellPreservation } from './preservation.js';
 
 const KL_EVERY = 25;        // KL is a full extra pass over all pairs: compute it rarely
 const ROWS_PER_SLICE = 32;  // neighbor rows solved between checkpoints (about 25 ms)
 const TRUST_K = 10;         // neighborhood size for the final trustworthiness score
+const PRESERVATION_K = 10;  // neighbors compared, per cell, for the 'preservation' message
 const INIT_STD = 1e-4;      // spread of the starting layout: initY in tsne.js uses 1e-4 x randn
 const PCA_HOLD_MS = 1000;   // how long the PCA starting picture stays up before optimizing starts
 const HOLD_SLICE_MS = 50;   // that wait is cut into slices this long, with a checkpoint after each
@@ -378,10 +388,15 @@ function postFrame(runId, state, kl) {
   self.postMessage({ type: 'frame', runId, iter: state.iter, kl, positions }, [positions.buffer]);
 }
 
-// Trustworthiness of the finished picture. It sorts every row of the high-D
-// distances, about 2 s at N = 2,638, and tsne.js offers it only as one call,
-// so it runs once here and never per frame. Messages that arrive during that
-// call are handled as soon as it returns.
+// Scores of the finished picture: its trustworthiness, then how many of its
+// neighbors each cell kept. Both sort every row of the two distance matrices
+// and tsne.js offers each sort only as one call: about 2 s for trustworthiness
+// and 1 s for each knnIndices at N = 2,638. So they run once here and never
+// per frame. Messages that arrive during a call are handled as soon as it
+// returns.
+//
+// Dhigh and Dlow are the two N x N matrices of the memory rule at the top.
+// The neighbor lists are only N x PRESERVATION_K.
 async function score(runId, X, Y) {
   cache.P = null;                         // nothing below needs P; free it first
   cache.perplexity = null;
@@ -389,15 +404,55 @@ async function score(runId, X, Y) {
   status(runId, 'scoring');
   if (!(await checkpoint(runId))) return;
 
-  if (TRUST_K < X.length / 2) {           // the formula's own limit on k
+  const N = X.length;
+  const wantTrust = TRUST_K < N / 2;              // the formula's own limit on k
+  const wantPreservation = PRESERVATION_K < N;    // knnIndices' limit on k
+  if (wantTrust || wantPreservation) {
     const Dhigh = squaredDistances(X);
     const Dlow = squaredDistances(toRows(Y));
     if (!(await checkpoint(runId))) return;
-    const value = trustworthiness(Dhigh, Dlow, TRUST_K);
-    self.postMessage({ type: 'metrics', runId, trustworthiness: value, k: TRUST_K });
-    if (!(await checkpoint(runId))) return;
+
+    if (wantTrust) {
+      const value = trustworthiness(Dhigh, Dlow, TRUST_K);
+      self.postMessage({ type: 'metrics', runId, trustworthiness: value, k: TRUST_K });
+      if (!(await checkpoint(runId))) return;
+    }
+
+    if (wantPreservation) {
+      const knnHigh = knnIndices(Dhigh, PRESERVATION_K);
+      if (!(await checkpoint(runId))) return;
+      const knnLow = knnIndices(Dlow, PRESERVATION_K);
+      if (!(await checkpoint(runId))) return;
+      postPreservation(runId, knnHigh, knnLow);
+      if (!(await checkpoint(runId))) return;
+    }
   }
 
   activeRun = null;
   status(runId, 'done');
+}
+
+// Work out the 'preservation' message and post it.
+//
+// perCellPreservation may still be a stub that throws. Whatever goes wrong
+// in it, the run itself is fine: post nothing, say why in the console (once,
+// not after every run) and let the run finish. The page leaves its "Color by"
+// control switched off until this message arrives.
+let preservationWarned = false;
+function postPreservation(runId, knnHigh, knnLow) {
+  const N = knnHigh.length;
+  let values, mean;
+  try {
+    const kept = Float64Array.from(perCellPreservation(knnHigh, knnLow));   // throws if it is not a list
+    if (kept.length !== N || !kept.every((value) => value >= 0 && value <= 1)) {
+      throw new RangeError(`perCellPreservation should return ${N} numbers from 0 to 1`);
+    }
+    mean = kept.reduce((sum, value) => sum + value, 0) / N;
+    values = new Float32Array(kept);      // a 32-bit copy to hand over to the page
+  } catch (err) {
+    if (!preservationWarned) console.warn(`Neighbor preservation was skipped: ${err.message}`);
+    preservationWarned = true;
+    return;
+  }
+  self.postMessage({ type: 'preservation', runId, values, mean, k: PRESERVATION_K }, [values.buffer]);
 }
