@@ -53,6 +53,7 @@
   /* Side of the square plot: as large as fits under the heading and the KL
      chart (its height plus the space above it) without scrolling. */
   --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--kl-chart-height) - var(--space-3))));
+  --slider-value-width: 4ch;    /* room for the widest slider value: "10.5" or "auto" */
   --swatch-size: 12px;
   --tooltip-offset: 14px;       /* gap between the mouse and the tooltip */
 }
@@ -245,12 +246,26 @@ body {
 
 .slider-label { font-weight: var(--font-weight-strong); }
 
-.slider-value { font-variant-numeric: tabular-nums; }
+/* A fixed width, so a long label wraps the same way whatever the value is
+   and the controls do not jump while a slider is dragged from 9.5 to 10. */
+.slider-value {
+  flex: none;
+  min-width: var(--slider-value-width);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 
 .slider-input {
   width: 100%;
   margin: 0;
   accent-color: var(--color-accent);
+}
+
+/* The line under a slider that says what its value means (SLIDER_HINTS in main.js). */
+.slider-hint {
+  margin: 0;
+  font-size: var(--font-size-small);
+  color: var(--color-muted);
 }
 
 .slider-auto {

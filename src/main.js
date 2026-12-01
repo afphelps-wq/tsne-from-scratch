@@ -21,7 +21,25 @@ import { createKlChart } from './klChart.js';
 const SLIDERS = [
   { id: 'perplexity', label: 'Perplexity', min: 5, max: 50, step: 1, default: 30 },
   { id: 'learningRate', label: 'Learning rate', min: 10, max: 500, step: 5, default: 55, auto: true },
+  { id: 'lateExaggeration', label: 'Cluster tightness (exaggeration)', min: 1, max: 30, step: 0.5, default: 1 },
 ];
+
+// The line of text under a slider, chosen by the slider's value: the last
+// entry whose `from` the value has reached. Keyed by slider id; a slider with
+// no entry here gets no hint.
+//
+// The lateExaggeration texts name three values worth knowing: 1, 4 and 30.
+// Only 1 itself is standard t-SNE, so the second text takes over at the next
+// step up, and the third from 11, which is where a value becomes nearer to 30
+// than to 4 (as a ratio). With this slider above 1, the KL readout and chart
+// go up after iteration 250. That is expected: see lateStepOptions in worker.js.
+const SLIDER_HINTS = {
+  lateExaggeration: [
+    { from: 1, text: '1 = standard t-SNE' },
+    { from: 1.5, text: 'about 4 = UMAP-like' },
+    { from: 11, text: '30+ = very tight clusters' },
+  ],
+};
 
 // One entry per either/or choice, drawn as a row of buttons with one pressed
 // in. As with SLIDERS, `id` is the name of the option sent to the worker;
@@ -92,7 +110,7 @@ let meta = null;              // contents of data/meta.json
 let runId = 0;                // id of the run the page currently wants
 let phase = 'idle';           // last phase the worker reported
 let restartTimer = null;      // pending debounced restart
-const sliders = {};           // id -> { input, output, autoBox } for the generated controls
+const sliders = {};           // id -> { input, output, autoBox, hint } for the generated controls
 const choices = {};           // id -> the radio inputs of a generated choice, one per option
 
 init().catch(showError);
@@ -234,7 +252,8 @@ function onWorkerMessage({ data: message }) {
  *                 Controls                   *
  **********************************************/
 
-// Build one slider (and its "Auto" checkbox, if it has one) per SLIDERS entry.
+// Build one slider (with its hint and its "Auto" checkbox, if it has them)
+// per SLIDERS entry.
 function buildSliders() {
   for (const config of SLIDERS) {
     const inputId = `slider-${config.id}`;
@@ -254,6 +273,14 @@ function buildSliders() {
     const row = element('div', 'slider');
     row.append(header, input);
 
+    let hint = null;
+    if (SLIDER_HINTS[config.id]) {
+      hint = element('p', 'slider-hint');
+      hint.id = `${inputId}-hint`;
+      input.setAttribute('aria-describedby', hint.id);   // read out along with the slider
+      row.append(hint);
+    }
+
     let autoBox = null;
     if (config.auto) {
       autoBox = element('input', 'slider-auto-input');
@@ -264,17 +291,27 @@ function buildSliders() {
       row.append(autoLabel);
     }
 
-    sliders[config.id] = { input, output, autoBox };
+    sliders[config.id] = { input, output, autoBox, hint };
     dom.sliderList.append(row);
     showSliderValue(config.id);
   }
 }
 
 function showSliderValue(id) {
-  const { input, output, autoBox } = sliders[id];
+  const { input, output, autoBox, hint } = sliders[id];
   const isAuto = Boolean(autoBox && autoBox.checked);
   input.disabled = isAuto;
   output.textContent = isAuto ? 'auto' : input.value;
+  if (hint) hint.textContent = hintFor(SLIDER_HINTS[id], Number(input.value));
+}
+
+// The text of the last hint whose `from` the value has reached.
+function hintFor(hints, value) {
+  let text = '';
+  for (const hint of hints) {
+    if (value >= hint.from) text = hint.text;
+  }
+  return text;
 }
 
 // { perplexity: 30 }, plus learningRate: 55 only when its "Auto" box is unticked.
