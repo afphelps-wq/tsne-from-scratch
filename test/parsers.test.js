@@ -14,7 +14,7 @@ import { mulberry32 } from '../src/tsne.js';
 import { csrFromTriplets } from '../src/preprocess.js';
 import {
   ParseError, WARN_BYTES, MAX_BYTES, MAX_GENES, MAX_CELLS,
-  checkSize, isGzip, readChunks, readHead, createLineSplitter, readLines, textOf, createGrowable, megabytes,
+  checkSize, isGzip, openText, readChunks, readHead, createLineSplitter, readLines, textOf, createGrowable, megabytes,
 } from '../src/parsers/bytes.js';
 import { parseMatrixMarket, parseFeatures, parseBarcodes, find10x, load10x } from '../src/parsers/mtx.js';
 import { recognizeFiles, filesFromDataTransfer } from '../src/parsers/files.js';
@@ -98,6 +98,30 @@ test('readChunks decompresses a .gz file, by name or by its first two bytes', as
   }
   assert.equal(await isGzip(textFile('plain text', 'a.txt')), false);
   assert.equal(await isGzip(textFile('x', 'x')), false, 'too short to carry the two gzip bytes');
+});
+
+test('openText gives the content as a stream of bytes, decompressed if the file is gzip', async () => {
+  // Read a stream to its end, as text.
+  const drain = async (stream) => {
+    let text = '';
+    const reader = stream.getReader();
+    for (;;) { const { done, value } = await reader.read(); if (done) return text; text += textOf(value); }
+  };
+  const gz = readFileSync(fixturePath('tiny_10x/barcodes.tsv.gz'));
+  const zipped = await openText(new File([gz], 'barcodes.tsv.gz'));
+  assert.equal(zipped.gzip, true);
+  assert.ok(zipped.stream instanceof ReadableStream);
+  assert.equal(zipped.fileBytes(), 0, 'nothing is read until the stream is');
+  assert.equal(await drain(zipped.stream), gunzipSync(gz).toString('utf8'));
+  assert.equal(zipped.fileBytes(), gz.length, 'the compressed bytes are what is counted');
+
+  const plain = await openText(textFile('a,b\n1,2\n', 'small.csv'));
+  assert.equal(plain.gzip, false);
+  assert.equal(await drain(plain.stream), 'a,b\n1,2\n');
+  assert.equal(plain.fileBytes(), 8);
+  // Gzip without the extension is recognized by its first two bytes, 1f 8b.
+  assert.equal((await openText(new Blob([gz]))).gzip, true);
+  await assert.rejects(openText({ name: 'huge.csv', size: MAX_BYTES + 1 }), (error) => error instanceof ParseError && /more than the 2\.0 GB/.test(error.message));
 });
 
 test('readChunks reports progress in bytes of the file, up to its size', async () => {

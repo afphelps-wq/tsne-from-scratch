@@ -92,11 +92,39 @@ export async function isGzip(file) {
   return head[0] === 0x1f && head[1] === 0x8b;
 }
 
-// readChunks(file, onChunk, { onProgress, signal, limit })
+// openText(file)
+// What it is for: the first step of every parser: a file's content as a
+//   stream of bytes, whether or not the file is compressed. If its name ends
+//   in .gz, or its first two bytes are 1f 8b (see isGzip), the bytes are
+//   piped through the browser's own gzip decompressor,
+//   DecompressionStream('gzip'), so that what comes out is the text inside.
+// Input:  file = a Blob or File.
+// Output: a promise of { stream, gzip, fileBytes }
+//         stream    = ReadableStream of Uint8Array chunks of the content;
+//         gzip      = whether it is being decompressed;
+//         fileBytes = function: how many bytes of the FILE have been read so
+//                     far (compressed bytes for a .gz, which is what the
+//                     file's size is measured in). Progress = this / file.size.
+//         Throws a ParseError if the file is over MAX_BYTES.
+// Cost:   reads at most 2 bytes itself; the stream reads the rest on demand.
+export async function openText(file) {
+  checkSize(file);
+  const gzip = await isGzip(file);
+  let read = 0;
+  // A pass-through that counts the bytes on their way from the disk.
+  const counter = new TransformStream({
+    transform(chunk, controller) { read += chunk.byteLength; controller.enqueue(chunk); },
+  });
+  let stream = file.stream().pipeThrough(counter);
+  if (gzip) stream = stream.pipeThrough(new DecompressionStream('gzip'));
+  return { stream, gzip, fileBytes: () => read };
+}
+
+// readChunks(file, onChunk, { onProgress, signal })
 // What it is for: hands a file to a parser piece by piece, decompressing on
-//   the way if it is gzip. The file is never in memory as a whole: the
-//   browser reads it from disk in chunks (64 KB or so) and each chunk can be
-//   freed as soon as the parser has looked at it.
+//   the way if it is gzip (openText). The file is never in memory as a
+//   whole: the browser reads it from disk in chunks (64 KB or so) and each
+//   chunk can be freed as soon as the parser has looked at it.
 // Input:  file     = a Blob or File.
 //         onChunk  = function(bytes: Uint8Array). Called once per chunk of
 //                    the (decompressed) content, in order. The array is only
@@ -112,33 +140,22 @@ export async function isGzip(file) {
 //   cut short.
 // Cost:   O(file size) time; memory of one chunk at a time.
 export async function readChunks(file, onChunk, { onProgress = null, signal = null } = {}) {
-  checkSize(file);
   const name = nameOf(file);
-  const gz = await isGzip(file);
-  let fileBytes = 0;                                 // bytes of the file itself consumed so far
-  let stream = file.stream();
-  if (gz) {
-    // Count the compressed bytes on their way into the decompressor.
-    const counter = new TransformStream({
-      transform(chunk, controller) { fileBytes += chunk.byteLength; controller.enqueue(chunk); },
-    });
-    stream = stream.pipeThrough(counter).pipeThrough(new DecompressionStream('gzip'));
-  }
+  const { stream, gzip, fileBytes } = await openText(file);
   const reader = stream.getReader();
   try {
     for (;;) {
       if (signal && signal.aborted) throw signal.reason || new DOMException('The read was cancelled.', 'AbortError');
       const { done, value } = await reader.read();
       if (done) break;
-      if (!gz) fileBytes += value.byteLength;
       const goOn = onChunk(value);
-      if (onProgress) onProgress(Math.min(fileBytes, file.size), file.size);
+      if (onProgress) onProgress(Math.min(fileBytes(), file.size), file.size);
       if (goOn === false) break;
     }
   } catch (error) {
     // The decompressor reports damaged or truncated data as a TypeError (the
     // Compression Streams standard says so); anything else is passed on as it is.
-    if (gz && error instanceof TypeError) {
+    if (gzip && error instanceof TypeError) {
       throw new ParseError(name, null,
         'the gzip data is damaged or ends early, so it could not be decompressed.',
         'The file was probably cut off while it was copied or downloaded: get it again.');
