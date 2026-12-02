@@ -8,11 +8,11 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { mulberry32, randn } from '../src/tsne.js';
 import {
-  csrFromTriplets, csrTranspose, csrSelectRows, csrSelectColumns, librarySizes,
+  csrFromTriplets, csrFromDense, csrTranspose, csrSelectRows, csrSelectColumns, librarySizes,
   qcFilter, defaultMinGenes, normalizeLog1p,
   geneMoments, highlyVariableGenes, varianceRanking, selectGenes,
   scaleDense, createRandomizedPCA, randomizedPCA, choosePowerIters,
-  numericToPca, looksLikeCounts, MAX_COLUMNS, MIN_COUNT_COLUMNS,
+  centerColumns, numericToPca, looksLikeCounts, MAX_COLUMNS, MIN_COUNT_COLUMNS,
   subsample, stratifiedSubsample, describeSubsample, kmeans,
 } from '../src/preprocess.js';
 
@@ -181,6 +181,18 @@ test('csrSelectColumns keeps and reorders columns, with rising columns in every 
   }
   assert.throws(() => csrSelectColumns(csr, Int32Array.from([1, 1])), /distinct column numbers below 4; entry 1 is 1/);
   assert.throws(() => csrSelectColumns(csr, Int32Array.from([4])), /entry 0 is 4/);
+});
+
+test('csrFromDense stores the non-zero counts of a dense table', () => {
+  const table = [[0, 5, 0, 2], [0, 0, 0, 0], [7, 0, 3, 0]];
+  const csr = csrFromDense(Float32Array.from(table.flat()), 3, 4);
+  assert.deepEqual(tableOf(csr), table);
+  assert.equal(csr.nnz, 4);
+  assert.ok(csr.data instanceof Uint32Array);
+  assert.deepEqual(Array.from(csr.indptr), [0, 2, 2, 4]);
+  // The same matrix as the one built from triplets.
+  assert.deepEqual(Array.from(csr.indices), Array.from(csrOf(table).indices));
+  assert.throws(() => csrFromDense(new Float32Array(5), 2, 3), /expected n x d = 2 x 3 values, got 5/);
 });
 
 test('librarySizes adds up each row', () => {
@@ -626,6 +638,14 @@ test('timing: randomized PCA of 5,000 cells x 2,000 genes', { timeout: 300000 },
 /**********************************************
  *        Numeric tables, counts or not       *
  **********************************************/
+
+test('centerColumns: mean 0, and variance 1 when asked; a constant column becomes 0', () => {
+  const centered = centerColumns(Float32Array.from([1, 4, 3, 4, 5, 4]), 3, 2);
+  assert.deepEqual(Array.from(centered), [-2, 0, 0, 0, 2, 0]);
+  const scaled = centerColumns(Float32Array.from([1, 4, 3, 4, 5, 4]), 3, 2, true);
+  assert.deepEqual(Array.from(scaled), [-1, 0, 0, 0, 1, 0], 'sd of 1, 3, 5 is 2');
+  assert.throws(() => centerColumns(new Float32Array(5), 2, 3), /n x d = 2 x 3/);
+});
 
 test('numericToPca: up to 50 columns are only centered, in place', () => {
   const matrix = Float32Array.from([1, 10, 3, 20, 5, 60]);       // 3 rows x 2 columns
