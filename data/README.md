@@ -245,3 +245,74 @@ Used only by the Node tests, never by the page. Everything in it was computed fr
 - `counts2000.bin` is exactly 16 + 4 × (nRows + 1) + 4 × nnz bytes and reads back to the same matrix.
 - No cell has more counts in the 2,000 genes than its `librarySize`.
 - Determinism: the script builds the bytes of `counts2000.bin` twice from scratch and requires them to be identical. Running the script twice also produces a byte-identical `counts2000.bin` and `genes2000.json` (compare the printed sha256).
+
+## Your own data
+
+The files above are the built-in dataset. A visitor can replace it with their own ("Use your own data" on the page). This section says what the page accepts and exactly what it does to it. The code is `src/parsers/` (reading), `src/preprocess.js` (the numerical steps) and `src/ingest.js` (the pipeline); `test/fixtures/` holds small examples of each format, written by `prep/make_upload_fixtures.py`, with scanpy's results for comparison in `test/fixtures/reference.json`.
+
+**Privacy.** Files are read in the browser tab, by a Web Worker of the page, straight from the visitor's disk. Nothing is uploaded: the page makes no request with their contents, and the site has no server to send them to. Closing the tab discards everything.
+
+### Accepted formats
+
+| What | Files | Notes |
+| --- | --- | --- |
+| A 10x Genomics folder | `matrix.mtx`, `barcodes.tsv`, and `features.tsv` (or `genes.tsv`, its name before Cell Ranger 3), each plain or `.gz`. An optional prefix such as `sample1_` is fine if all three share it | Chosen together, or dropped as a folder. The matrix must be Matrix Market "coordinate", "integer" or "real", "general". If `features.tsv` has a type column, only "Gene Expression" rows are used |
+| ... plus metadata | Any one `.csv`, `.tsv` or `.txt` next to the three | Joined to the cells by barcode. The barcode column is found automatically (the column with the most matches; a missing or extra `-1` suffix is tolerated). Text columns, and whole-number columns with at most 50 different values, become label columns. Cells without a line get the label "(no metadata)" |
+| A table of counts | One CSV or TSV (comma, tab or semicolon; plain or `.gz`) with at least 200 columns of whole numbers that are not negative | A line per cell, or a line per gene with the cells as columns (the layout can be switched in the preview) |
+| A table of other numbers | One CSV or TSV of anything else numeric: principal components, protein levels | At least 2 numeric columns. No raw counts, so the ZIFA tab is disabled |
+
+Text columns of a table can be label columns; one column can be the cell names. Quoted fields (RFC 4180), `\n` and `\r\n` line ends and a byte order mark are handled. Missing values (empty, `NA`, `NaN`, `null`) in a number column stop the load by default; the preview offers "drop that line" and "read it as 0".
+
+### Limits
+
+| Limit | Value | What happens beyond it |
+| --- | --- | --- |
+| Total size of the files | 2 GB | Refused before reading. Above 500 MB the page warns that it will take a while |
+| Size declared by a matrix or table | 40,000 genes, 200,000 cells | Refused from the header, before the body is read |
+| Cells kept | 5,000 (1,000 to 5,000, chosen in the dialog; the dialog starts at 3,000 on a device that reports 4 GB of memory or less) | The rest are left out by seeded subsampling, decided before the large file is parsed, so their entries are never held in memory |
+| Cells needed | 30 after the quality filter | The load stops with a message |
+| Memory of one run | 600 MB (300 MB on a device that reports 4 GB or less) | The tab refuses to start and says how many cells would fit |
+
+### What is done to counts
+
+The steps follow scanpy's standard workflow. Every step is checked against scanpy 1.13 on `test/fixtures/tiny_10x`.
+
+| Step | scanpy equivalent | Here (`src/preprocess.js`) |
+| --- | --- | --- |
+| Subsample to the cap | (none) | `subsample`: seeded, uniform, or in proportion to a label column (`stratifiedSubsample`) |
+| Remove cells with few genes | `sc.pp.filter_cells(min_genes=200)` | `qcFilter` |
+| Remove genes in few cells | `sc.pp.filter_genes(min_cells=3)` | `qcFilter`, counted among the kept cells, as scanpy does |
+| Normalize | `sc.pp.normalize_total(target_sum=1e4)`, `sc.pp.log1p` | `normalizeLog1p`: `ln(1 + count / librarySize * 10000)` |
+| Select genes | `sc.pp.highly_variable_genes(flavor='seurat', n_top_genes=2000)` | `highlyVariableGenes` |
+| Scale | `sc.pp.scale(max_value=10)` | `scaleDense`: mean 0, variance 1 (n - 1), clipped to ±10 |
+| Reduce | `sc.tl.pca(n_comps=50)` | `randomizedPCA` |
+| Labels, if there are none | (none) | `kmeans` on the 50 components, k = 8 by default |
+
+Deviations from scanpy, all on purpose:
+
+1. **Library size.** Each cell's total is taken over all genes, before genes are filtered. scanpy's tutorial normalizes after `filter_genes`, which leaves the removed genes' counts out of the total. The difference is a handful of counts per cell; `reference.json` records the largest.
+2. **The gene threshold for narrow tables.** `min_genes` is 200, lowered to a tenth of the number of genes when the data has fewer than 2,000 genes (`defaultMinGenes`). A 500-gene table would otherwise lose most of its cells.
+3. **PCA** is randomized subspace iteration (Halko, Martinsson & Tropp 2011, Algorithms 4.4 and 5.1), not ARPACK. The number of power iterations is 10 for small data and 4 at 5,000 cells x 2,000 genes (`choosePowerIters`). On the fixture, the first five components match scanpy's with a cosine above 0.9999 and the variance ratios within 1e-3.
+4. **Sign of the components.** Each is flipped so that its largest loading is positive, which is also what scanpy (through scikit-learn) does.
+5. **Subsampling and k-means** have no counterpart in the scanpy workflow.
+
+The Dataset keeps the **raw counts of the selected genes only**, most variable first, with each cell's library size: the same layout and meaning as `counts2000.bin` and `genes2000.json` above, so the ZIFA tab reads uploaded counts exactly as it reads PBMC3k's (it takes the first 500 columns, or all of them if there are fewer).
+
+### What is done to other numbers
+
+Nothing is normalized. With at most 50 columns, each column has its mean subtracted and the table is used as it is. With more, each column is scaled to mean 0 and variance 1 and reduced to 50 components by the same PCA.
+
+### What the page records
+
+Everything above that actually happened to a dataset is written, in sentences, in "About this dataset" under the legend: what was read, what the metadata join matched, how many cells were subsampled and how, what the quality filter removed, how genes were selected, what the PCA kept, and an estimate of peak memory.
+
+### Functions left for the author, and their stand-ins
+
+Two functions of `src/preprocess.js` are marked (YOU WRITE). Until they are written the page uses a stand-in and says so in the notes:
+
+| Function | Stand-in | Note shown |
+| --- | --- | --- |
+| `highlyVariableGenes` | `varianceRanking`: genes ranked by the variance of their log-normalized values | "Gene selection: simple variance ranking (highlyVariableGenes not written yet)." |
+| `stratifiedSubsample` | uniform sampling | "Subsampled ... (seed 42, uniform: stratifiedSubsample not written yet)." |
+
+The variance ranking is a different selection, not an approximation of the Seurat one: on the fixture the two share 932 of 2,000 genes.
