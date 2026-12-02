@@ -108,6 +108,21 @@ test('choices offer at least two options, and the default is one of them', () =>
   }
 });
 
+test('toggles have a label, start ticked or unticked, and do not reuse a control id', () => {
+  for (const entry of ALGORITHMS) {
+    const taken = new Set([...entry.sliders.map((slider) => slider.id), ...(entry.choices || []).map((choice) => choice.id)]);
+    for (const toggle of entry.toggles || []) {
+      const where = `entry "${entry.id}", toggle "${toggle.id}"`;
+      assert.ok(isText(toggle.id) && isText(toggle.label), `${where}: id and label`);
+      assert.equal(typeof toggle.default, 'boolean', `${where}: default must be true or false`);
+      if ('hint' in toggle) assert.ok(isText(toggle.hint), `${where}: hint`);
+      assert.ok(!taken.has(toggle.id), `${where}: id is already used by another control`);
+      taken.add(toggle.id);
+    }
+    if ('ringLabel' in entry) assert.ok(isText(entry.ringLabel), `entry "${entry.id}": ringLabel`);
+  }
+});
+
 test('readouts and the chart name things that exist', () => {
   for (const entry of ALGORITHMS) {
     // What "outOf" and "length" may point at: a fixed setting or a control.
@@ -115,6 +130,7 @@ test('readouts and the chart name things that exist', () => {
       ...Object.keys(entry.settings),
       ...entry.sliders.map((slider) => slider.id),
       ...(entry.choices || []).map((choice) => choice.id),
+      ...(entry.toggles || []).map((toggle) => toggle.id),
     ]);
 
     assert.ok(Array.isArray(entry.readouts) && entry.readouts.length > 0, `entry "${entry.id}": readouts`);

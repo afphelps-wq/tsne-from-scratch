@@ -2,6 +2,8 @@
 //
 //   const renderer = createRenderer(canvas);   // throws an Error if WebGL is unavailable
 //   renderer.setColors(rgb);      // Float32Array(3N): r, g, b (0..1) per point. Call once.
+//   renderer.setStyles(styles);   // optional. Uint8Array(N): how each point is drawn (see STYLE below),
+//                                 // or null for "every point a filled dot", which is also the default
 //   renderer.setPositions(xy);    // Float32Array(2N): x, y per point, in any units. Per frame.
 //   renderer.fitToData();         // move the view so every point is visible
 //   renderer.draw();              // paint one frame
@@ -18,9 +20,18 @@
 // (pixelsPerUnit). The same scale is used for x and y, so shapes are never
 // stretched.
 
+// How one point is drawn: the values of the optional style buffer (setStyles).
+export const STYLE = {
+  DOT: 0,       // a filled dot: what every point is when no styles are set
+  RING: 1,      // an outline, drawn a little larger so the hole can be seen
+  HIDDEN: 2,    // not drawn, and never the point under the mouse
+};
+
 // Appearance settings, all in one place. Sizes are in CSS pixels.
 export const config = {
   pointSize: 5,                             // diameter of each point
+  ringScale: 1.8,                           // a ring's diameter, as a multiple of pointSize
+  ringWidth: 1.5,                           // thickness of a ring's line
   hoverPointSize: 12,                       // diameter of the point under the mouse
   hoverRadius: 8,                           // the mouse must be within this many pixels of a point to hover it
   fitPadding: 0.05,                         // fitToData leaves 5% of the canvas empty on every side
@@ -37,28 +48,44 @@ const DRAG_START = 3;                 // pixels a press must move before it coun
 const VERTEX_SHADER = `
   attribute vec2 a_position;           // this point's x, y in data units
   attribute vec3 a_color;              // this point's r, g, b
+  attribute float a_style;             // 0 dot, 1 ring, 2 hidden (STYLE). A constant 0 when no styles are set
   uniform vec2 u_center;               // data coordinates at the middle of the canvas
   uniform vec2 u_scale;                // data units -> clip units, for x and for y
   uniform mediump float u_pointSize;   // point diameter in device pixels
+  uniform mediump float u_ringScale;   // a ring is this many times wider than a dot
   varying vec3 v_color;                // handed on to the fragment shader
+  varying mediump float v_style;       // 0 for a dot, 1 for a ring
+  varying mediump float v_size;        // this point's diameter in device pixels
   void main() {
     gl_Position = vec4((a_position - u_center) * u_scale, 0.0, 1.0);
-    gl_PointSize = u_pointSize;
+    // A hidden point is moved outside the visible volume (clip coordinates
+    // beyond 1), where WebGL discards it before any pixel is drawn.
+    if (a_style > 1.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    v_style = a_style > 0.5 ? 1.0 : 0.0;
+    v_size = u_pointSize * (v_style > 0.5 ? u_ringScale : 1.0);
+    gl_PointSize = v_size;
     v_color = a_color;
   }
 `;
 
 // Runs once per pixel of each point's square. Keeps the circle inside the
-// square and fades its last pixel so the edge is smooth.
+// square and fades its last pixel so the edge is smooth. For a ring it also
+// cuts the middle out, with the same one-pixel fade on the inner edge.
 const FRAGMENT_SHADER = `
   precision mediump float;
-  uniform mediump float u_pointSize;
+  uniform mediump float u_ringWidth;          // thickness of a ring's line in device pixels
   varying vec3 v_color;
+  varying mediump float v_style;
+  varying mediump float v_size;
   void main() {
     float r = length(gl_PointCoord - 0.5);    // 0 at the point's center, 0.5 at its edge
     if (r > 0.5) discard;                     // outside the circle: draw nothing
-    float pixel = 1.0 / u_pointSize;          // width of one device pixel in these units
+    float pixel = 1.0 / v_size;               // width of one device pixel in these units
     float alpha = 1.0 - smoothstep(0.5 - pixel, 0.5, r);   // 1 inside, fading to 0 over the last pixel
+    if (v_style > 0.5) {
+      float inner = 0.5 - u_ringWidth * pixel;              // where the line of the ring ends, going inward
+      alpha *= smoothstep(inner - pixel, inner, r);         // 0 in the hole, fading up to 1 at the line
+    }
     gl_FragColor = vec4(v_color, alpha);
   }
 `;
@@ -74,12 +101,16 @@ export function createRenderer(canvas) {
   // Look up where each shader input lives, so values can be sent to it later.
   const aPosition = gl.getAttribLocation(program, 'a_position');     // slot number of the a_position attribute
   const aColor = gl.getAttribLocation(program, 'a_color');           // slot number of the a_color attribute
+  const aStyle = gl.getAttribLocation(program, 'a_style');           // slot number of the a_style attribute
   const uCenter = gl.getUniformLocation(program, 'u_center');        // handle for the u_center uniform
   const uScale = gl.getUniformLocation(program, 'u_scale');          // handle for the u_scale uniform
   const uPointSize = gl.getUniformLocation(program, 'u_pointSize');  // handle for the u_pointSize uniform
+  const uRingScale = gl.getUniformLocation(program, 'u_ringScale');  // handle for the u_ringScale uniform
+  const uRingWidth = gl.getUniformLocation(program, 'u_ringWidth');  // handle for the u_ringWidth uniform
 
   const positionBuffer = gl.createBuffer();   // a block of GPU memory for the positions
   const colorBuffer = gl.createBuffer();      // a block of GPU memory for the colors
+  const styleBuffer = gl.createBuffer();      // a block of GPU memory for the styles (unused until setStyles)
   // Largest and smallest point this GPU can draw, in device pixels.
   const [minPointSize, maxPointSize] = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE);
 
@@ -91,6 +122,7 @@ export function createRenderer(canvas) {
   let positions = null;         // the latest Float32Array given to setPositions
   let positionFloats = 0;       // how many floats the position buffer was allocated for
   let colorFloats = 0;          // how many floats are in the color buffer
+  let styles = null;            // the latest Uint8Array given to setStyles, or null: every point a dot
   let view = { centerX: 0, centerY: 0, pixelsPerUnit: 1 };
   let cssWidth = 1, cssHeight = 1;    // canvas size in CSS pixels
   let pixelRatio = 1;                 // device pixels per CSS pixel (2 on Retina)
@@ -106,6 +138,18 @@ export function createRenderer(canvas) {
     colorFloats = rgb.length;
     gl.bindBuffer(gl.ARRAY_BUFFER, colorBuffer);            // select the color buffer
     gl.bufferData(gl.ARRAY_BUFFER, rgb, gl.STATIC_DRAW);    // copy the colors in; STATIC = set once, drawn many times
+  }
+
+  // Per-point styles are optional. With null (the default) the style buffer
+  // is not used at all: draw() gives every point the constant style 0, which
+  // draws exactly what this renderer drew before styles existed.
+  function setStyles(next) {
+    styles = checkStyles(next);
+    if (styles) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, styleBuffer);           // select the style buffer
+      gl.bufferData(gl.ARRAY_BUFFER, styles, gl.STATIC_DRAW);   // copy the styles in: one byte per point
+    }
+    if (mouse) queueHover();    // the point under the mouse may just have been hidden
   }
 
   function setPositions(xy) {
@@ -149,7 +193,8 @@ export function createRenderer(canvas) {
     gl.clearColor(background[0], background[1], background[2], 1);   // choose the background color
     gl.clear(gl.COLOR_BUFFER_BIT);                               // fill the canvas with it
 
-    const count = Math.min(positionFloats / 2, colorFloats / 3);   // points that have both a position and a color
+    let count = Math.min(positionFloats / 2, colorFloats / 3);   // points that have both a position and a color
+    if (styles) count = Math.min(count, styles.length);          // ...and a style, if styles are in use
     if (count === 0) return;
 
     gl.useProgram(program);                                      // use our pair of shaders
@@ -158,6 +203,8 @@ export function createRenderer(canvas) {
     // one data unit = pixelsPerUnit pixels = pixelsPerUnit x 2 / cssWidth clip units.
     gl.uniform2f(uScale, (2 * view.pixelsPerUnit) / cssWidth, (2 * view.pixelsPerUnit) / cssHeight);   // send u_scale
     gl.uniform1f(uPointSize, clamp(config.pointSize * pixelRatio, minPointSize, maxPointSize));       // send u_pointSize
+    gl.uniform1f(uRingScale, config.ringScale);                  // send u_ringScale
+    gl.uniform1f(uRingWidth, config.ringWidth * pixelRatio);     // send u_ringWidth
 
     gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);              // select the position buffer
     gl.enableVertexAttribArray(aPosition);                       // a_position reads from a buffer, one entry per point
@@ -167,9 +214,20 @@ export function createRenderer(canvas) {
     gl.enableVertexAttribArray(aColor);                          // a_color reads from a buffer, one entry per point
     gl.vertexAttribPointer(aColor, 3, gl.FLOAT, false, 0, 0);    // each a_color = the next 3 floats of that buffer
 
+    if (styles) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, styleBuffer);               // select the style buffer
+      gl.enableVertexAttribArray(aStyle);                        // a_style reads from a buffer, one entry per point
+      gl.vertexAttribPointer(aStyle, 1, gl.UNSIGNED_BYTE, false, 0, 0);   // each a_style = the next byte, as the number 0, 1 or 2
+    } else {
+      gl.disableVertexAttribArray(aStyle);                       // a_style reads no buffer:
+      gl.vertexAttrib1f(aStyle, STYLE.DOT);                      // it is the same constant, 0, for every point
+    }
+
     gl.drawArrays(gl.POINTS, 0, count);                          // draw `count` points, starting at point 0
 
     if (hovered !== null && hovered < count) {
+      gl.disableVertexAttribArray(aStyle);                       // the highlight is always a filled dot,
+      gl.vertexAttrib1f(aStyle, STYLE.DOT);                      // whatever the point's own style
       gl.uniform1f(uPointSize, clamp(config.hoverPointSize * pixelRatio, minPointSize, maxPointSize));   // bigger point size
       gl.drawArrays(gl.POINTS, hovered, 1);                      // draw just the hovered point again, on top
     }
@@ -227,7 +285,7 @@ export function createRenderer(canvas) {
       const { x, y } = toCanvas(mouse.clientX, mouse.clientY);
       const at = canvasToData(view, x, y, cssWidth, cssHeight);
       // 8 CSS pixels on screen is 8 / pixelsPerUnit in data units.
-      setHovered(findNearest(positions, at.x, at.y, config.hoverRadius / view.pixelsPerUnit));
+      setHovered(findNearest(positions, at.x, at.y, config.hoverRadius / view.pixelsPerUnit, styles));
       if (onHover) onHover(hovered, mouse.clientX, mouse.clientY);
     });
   }
@@ -323,7 +381,7 @@ export function createRenderer(canvas) {
   }
 
   resize();
-  return { setColors, setPositions, draw, fitToData, resize, enableInteraction, setAutoFit, getView, setView };
+  return { setColors, setStyles, setPositions, draw, fitToData, resize, enableInteraction, setAutoFit, getView, setView };
 }
 
 
@@ -401,12 +459,15 @@ export function panView(view, dx, dy) {
 
 // Index of the point nearest to data position (x, y), or null if none is
 // within maxDistance. A plain scan over all N points: at N = 2,638 that is a
-// few microseconds, so no spatial index is needed.
-export function findNearest(xy, x, y, maxDistance) {
+// few microseconds, so no spatial index is needed. `styles` is optional (the
+// per-point style buffer): a point whose style is HIDDEN is not on screen,
+// so it is never the answer.
+export function findNearest(xy, x, y, maxDistance, styles = null) {
   if (!xy) return null;
   let best = null;
   let bestSquared = maxDistance * maxDistance;    // compare squared distances: no sqrt per point
   for (let i = 0; 2 * i < xy.length; i++) {
+    if (styles && styles[i] === STYLE.HIDDEN) continue;
     const dx = xy[2 * i] - x;
     const dy = xy[2 * i + 1] - y;
     const squared = dx * dx + dy * dy;
@@ -416,6 +477,18 @@ export function findNearest(xy, x, y, maxDistance) {
     }
   }
   return best;
+}
+
+// What setStyles accepts: null (no styles: every point a dot), or one byte
+// per point holding one of the STYLE values. Returns its argument, or throws
+// a TypeError / RangeError that says what is wrong. O(N).
+export function checkStyles(styles) {
+  if (styles === null || styles === undefined) return null;
+  if (!(styles instanceof Uint8Array)) throw new TypeError('styles must be a Uint8Array with one entry per point, or null');
+  for (let i = 0; i < styles.length; i++) {
+    if (styles[i] > STYLE.HIDDEN) throw new RangeError(`styles[${i}] is ${styles[i]}: a style must be 0 (dot), 1 (ring) or 2 (hidden)`);
+  }
+  return styles;
 }
 
 function clamp(value, low, high) {

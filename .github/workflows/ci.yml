@@ -12,4 +12,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+      # The page has no npm dependencies. The tests have one: @tensorflow/tfjs,
+      # for the scvis tests (test/scvis.test.js runs it on its CPU backend).
+      - run: npm ci
       - run: npm test
