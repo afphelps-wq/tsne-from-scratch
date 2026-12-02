@@ -22,6 +22,11 @@
 //             requirement the current dataset does not meet stays in the tab
 //             bar, but cannot be opened, and the page says why.
 //   intro     one plain-language sentence or two, shown above the plot.
+//   introAny  (optional) the same, worded for any data. `intro` may speak of
+//             blood cells and of 50 numbers per cell, which is true of the
+//             built-in data only; with uploaded data the page shows this
+//             instead (or `intro`, if an entry has none because its intro
+//             says nothing about the data).
 //   sliders   one line per slider. `id` is also the name of the option sent to
 //             the worker. A slider marked `auto: true` gets an "Auto" checkbox;
 //             while it is ticked the option is left out, so the algorithm picks
@@ -80,6 +85,7 @@ export const ALGORITHMS = [
     worker: 'src/worker.js',
     needs: ['pca50'],
     intro: 'Each dot is one blood cell, described by 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.',
+    introAny: 'Each dot is one cell of your data, described by up to 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.',
     sliders: [
       { id: 'perplexity', label: 'Perplexity', min: 5, max: 50, step: 1, default: 30 },
       { id: 'learningRate', label: 'Learning rate', min: 10, max: 500, step: 5, default: 55, auto: true },
@@ -165,6 +171,7 @@ export const ALGORITHMS = [
     worker: 'src/scvisWorker.js',
     needs: ['pca50'],
     intro: 'scvis trains a small neural network to squeeze each cell\'s 50 numbers into 2 and expand them back again, with t-SNE\'s cost added so that neighbors stay together. The picture is then a function, not a list of positions, so cells the network has never seen can be placed afterwards.',
+    introAny: 'scvis trains a small neural network to squeeze each cell\'s numbers into 2 and expand them back again, with t-SNE\'s cost added so that neighbors stay together. The picture is then a function, not a list of positions, so cells the network has never seen can be placed afterwards.',
     sliders: [
       // The paper trains for 500 epochs; one epoch here is 5 steps of 512 cells.
       { id: 'epochs', label: 'Training epochs', min: 10, max: 500, step: 10, default: 150 },
@@ -210,6 +217,7 @@ export const ALGORITHMS = [
     needs: ['counts2000', 'genes2000', 'pca50'],
     requires: ['counts'],
     intro: 'Most measurements in single-cell data are zero, and many of those zeros are molecules that were missed, not genes that were off. ZIFA is a linear model, like PCA, that allows for this: it works from the raw counts of 500 genes and treats each zero as a possible dropout, the more likely the less the gene is expressed.',
+    introAny: 'Most measurements in single-cell data are zero, and many of those zeros are molecules that were missed, not genes that were off. ZIFA is a linear model, like PCA, that allows for this: it works from the raw counts of the most variable genes (up to 500) and treats each zero as a possible dropout, the more likely the less the gene is expressed.',
     sliders: [
       // The reference code stops after 100 iterations (20 in its block
       // version) or when the parameters settle; this one when the

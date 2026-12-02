@@ -357,6 +357,15 @@ export function cellText(ds, index) {
   return id || label || `Cell ${index + 1}`;
 }
 
+// describeDataset(ds)
+// What it is for: the dataset bar's text.
+// Output: { title: 'PBMC3k', detail: '(2,638 cells, built-in)' }
+//         { title: 'tiny_counts', detail: '(300 cells, your data)' }
+export function describeDataset(ds) {
+  const cells = `${ds.n.toLocaleString('en-US')} cell${ds.n === 1 ? '' : 's'}`;
+  return { title: ds.name, detail: `(${cells}, ${ds.source === 'builtin' ? 'built-in' : 'your data'})` };
+}
+
 // "#rrggbb" as [r, g, b], each from 0 to 1.
 function hexToRgb(hex) {
   return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);

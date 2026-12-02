@@ -61,7 +61,8 @@ export const DEFAULT_OPTIONS = {
   seed: 42,               // for subsampling, PCA and k-means
   stratify: true,         // subsample in proportion to the chosen label column, when there is one
   labelColumn: null,      // the name of the label column to color (and stratify) by; null = the first
-  kmeansK: 8,             // groups to make when the data has no labels
+  cluster: false,         // true = group the cells by k-means even if the data has labels, and color by that
+  kmeansK: 8,             // groups to make when the data has no labels, or when `cluster` is set
   nTopGenes: 2000,        // highly variable genes kept
   nComponents: MAX_COLUMNS,   // principal components kept (50)
   minGenesPerCell: null,  // null = defaultMinGenes(number of genes): 200 for a whole transcriptome
@@ -88,6 +89,8 @@ class Cancelled extends Error {}
 //   a table, and for a 10x folder the barcodes, features and metadata files
 //   (never the matrix).
 // Input:  files = array of File.
+//         overrides = { delimiter, hasHeader } for a table, when the visitor
+//           corrected the guess (passed on to sniff()).
 // Output: a promise of
 //   { kind: '10x' | 'table' | 'none',
 //     problems: string[],        why this cannot be loaded as it is (empty if it can)
@@ -103,7 +106,7 @@ class Cancelled extends Error {}
 //     metadata }                 { barcodeColumn, matched, unmatched, skipped } for a 10x folder with one
 //   It does not throw for a file it cannot read: the message goes in `problems`.
 // Cost:   the small files once; at most 16 MB of a table.
-export async function inspect(files) {
+export async function inspect(files, overrides = {}) {
   const found = recognizeFiles(files);
   const result = {
     kind: found.kind, problems: found.problems.slice(), warnings: found.warnings.slice(), files: [],
@@ -134,7 +137,7 @@ export async function inspect(files) {
         result.files.push({ name: found.metadata.name, text: 'metadata (needs the barcodes file to be joined)' });
       }
     } else if (found.kind === 'table') {
-      const sniffed = await sniff(found.table);
+      const sniffed = await sniff(found.table, overrides);
       result.sniffed = sniffed;
       const byColumns = sniffed.orientation === 'cellsAsColumns';
       result.cells = byColumns ? sniffed.plan.featureColumns.length : sniffed.estimatedRows;
@@ -232,7 +235,9 @@ export async function ingest(files, plan = null, options = {}, hooks = {}) {
     }
     context.notes.push(`Peak memory while loading: about ${megabytes(context.memory.peak())} (estimated from the sizes of the arrays).`);
 
-    const wanted = labelColumns.findIndex((column) => column.source === settings.labelColumn);
+    // Color by k-means if that was asked for (it is the last column), else by
+    // the column named, else by the first.
+    const wanted = settings.cluster ? labelColumns.length - 1 : labelColumns.findIndex((column) => column.source === settings.labelColumn);
     const dataset = {
       id: 'upload',
       name: settings.name || loaded.name,
@@ -269,7 +274,7 @@ function strataOf(labels, settings) {
 function chooseCells(n, labels, context) {
   const { cap, seed } = context.settings;
   if (n <= cap) return null;
-  const strata = strataOf(labels, context.settings);
+  const strata = context.settings.cluster ? null : strataOf(labels, context.settings);   // clustering comes later: nothing to stratify by yet
   const kept = subsample(n, cap, { seed, strataCodes: strata ? strata.codes : null });
   const described = describeSubsample(n, kept.length, { seed, stratifiedBy: strata ? strata.name : null });
   context.notes.push(described.note);
@@ -526,8 +531,9 @@ async function numericToScores(loaded, context) {
 // buildLabels(loaded, reduced, context)
 // What it is for: the dataset's label columns: every column that came with
 //   the data, cut down to the cells that passed the quality filter and given
-//   colors (foldCategories: largest category first, at most 20 colors); or,
-//   if there is none, phase 'clustering': k-means on the components.
+//   colors (foldCategories: largest category first, at most 20 colors);
+//   and, if there is none or options.cluster is set, phase 'clustering':
+//   k-means on the components, added as one more column.
 // Output: [{ name, source, codes, categories, colors }]. `source` is the
 //   column's name in the file, which is how options.labelColumn refers to it.
 async function buildLabels(loaded, reduced, context) {
@@ -538,7 +544,7 @@ async function buildLabels(loaded, reduced, context) {
     if (folded.folded > 0) notes.push(`"${column.name}" has more categories than there are colors: its ${folded.folded} smallest are shown together as "${folded.categories[folded.categories.length - 1]}".`);
     return { name: column.name, source: column.name, codes: folded.codes, categories: folded.categories, colors: folded.colors };
   });
-  if (columns.length > 0) return columns;
+  if (columns.length > 0 && !settings.cluster) return columns;
 
   context.status('clustering');
   await context.alive();
@@ -547,8 +553,10 @@ async function buildLabels(loaded, reduced, context) {
   let groups = 0;
   for (let i = 0; i < codes.length; i++) if (codes[i] + 1 > groups) groups = codes[i] + 1;
   const folded = foldCategories(codes, Array.from({ length: groups }, (_, c) => `Cluster ${c + 1}`));
-  notes.push(`The data came with no labels, so the cells were grouped by k-means (k = ${k}, seed ${settings.seed}) on the ${reduced.d} components. The groups are a first guess, not cell types.`);
-  return [{ name: `k-means (k = ${k})`, source: null, codes: folded.codes, categories: folded.categories, colors: folded.colors }];
+  const why = columns.length > 0 ? 'As asked,' : 'The data came with no labels, so';
+  notes.push(`${why} the cells were grouped by k-means (k = ${k}, seed ${settings.seed}) on the ${reduced.d} components. The groups are a first guess, not cell types.`);
+  columns.push({ name: `k-means (k = ${k})`, source: null, codes: folded.codes, categories: folded.categories, colors: folded.colors });
+  return columns;
 }
 
 

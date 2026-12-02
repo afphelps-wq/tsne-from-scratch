@@ -9,10 +9,12 @@
 // specific to this worker:
 //
 //   page -> worker
-//     { type: 'inspect', runId, files }
+//     { type: 'inspect', runId, files, overrides }
 //         files: File[]. A quick look, for the upload panel: what the
 //         selection is, how many cells, which columns could be labels. Reads
 //         the small files only, never the matrix.
+//         overrides: optional { delimiter, hasHeader } for a table whose
+//         delimiter or header the visitor corrected.
 //     { type: 'ingest', runId, files, plan, options }
 //         files:   File[]: the three 10x files (plus, optionally, a metadata
 //                  table), or one table.
@@ -56,7 +58,7 @@ createRunControl({
     reading = new AbortController();
     const { signal } = reading;
     if (job.job === 'inspect') {
-      const inspection = await inspect(job.files);
+      const inspection = await inspect(job.files, job.overrides || {});
       if (!signal.aborted) control.post({ type: 'inspection', inspection });
       return;
     }

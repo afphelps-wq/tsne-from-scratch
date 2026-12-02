@@ -154,6 +154,15 @@ test('a 10x folder without metadata is grouped by k-means', async () => {
   assert.match(ds.notes.join('\n'), /came with no labels, so the cells were grouped by k-means \(k = 5, seed 42\) on the 50 components\. The groups are a first guess, not cell types\./);
 });
 
+test('with cluster set, k-means is added next to the labels the data came with, and colors the cells', async () => {
+  const { dataset: ds, phases } = await load(tiny10x(), null, { cluster: true, kmeansK: 4 });
+  assert.equal(checkDataset(ds), ds);
+  assert.deepEqual(ds.labelColumns.map((column) => column.name), ['cell_type', 'k-means (k = 4)']);
+  assert.equal(ds.activeLabel, 1, 'colored by the clusters; the cell types are one "Color by" away');
+  assert.equal(phases[phases.length - 1], 'clustering');
+  assert.match(ds.notes.join('\n'), /As asked, the cells were grouped by k-means \(k = 4, seed 42\)/);
+});
+
 test('a 10x folder larger than the cap is subsampled before its matrix is read', async () => {
   const { dataset: ds } = await load(tiny10x(), null, { cap: 120, minGenesPerCell: 0 });
   assert.equal(ds.n, 120, 'exactly the cap (with the gene threshold at 0 the quality filter removes no cell)');
