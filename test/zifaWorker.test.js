@@ -7,6 +7,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeCounts, runZIFA, updateLambda, dropoutProbability } from '../src/zifa.js';
 import { squaredDistances, toRows, trustworthiness, mulberry32, randn } from '../src/tsne.js';
+import { scoreEmbedding } from '../src/metrics.js';
 
 // updateLambda and dropoutProbability are stubs for the author to write
 // (src/zifa.js). The worker runs either way (it holds lambda fixed and says
@@ -153,6 +154,12 @@ test('a full run reports every phase and ends exactly where runZIFA ends', { tim
   assert.equal(metrics[0].k, 10);
   assert.equal(metrics[0].trustworthiness,
     trustworthiness(squaredDistances(X), squaredDistances(toRows(reference.Z)), 10));
+  // ...and the per-cell neighbor preservation, from the same shared scoring.
+  const preservation = seen.filter((m) => m.type === 'preservation');
+  assert.equal(preservation.length, 1);
+  const expected = scoreEmbedding(X, reference.Z);
+  assert.deepEqual(preservation[0].values, new Float32Array(expected.preservation));
+  assert.equal(preservation[0].mean, expected.meanPreservation);
 });
 
 test('the status notes say what the user needs to know', { timeout: 30000 }, async () => {

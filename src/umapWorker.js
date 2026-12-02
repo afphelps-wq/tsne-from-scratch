@@ -23,8 +23,9 @@
 //         iter: epochs done. Frame 0 is the starting layout, then one frame
 //         per epoch. positions: Float32Array(2n), transferred.
 //     { type: 'metrics', runId, trustworthiness, k }
-//         The same trustworthiness, on the same full data and at the same k,
-//         as the t-SNE tab, so the two numbers can be compared.
+//     { type: 'preservation', runId, values, mean, k }
+//         The same two scores, on the same full data and at the same k, as
+//         the t-SNE tab (src/metrics.js), so the numbers can be compared.
 //     { type: 'error', runId, message }
 //         While smoothKnnDist in umap.js is still a stub, every run ends here
 //         with "smoothKnnDist is not implemented yet": UMAP cannot build its
@@ -36,7 +37,8 @@
 // the same rule as worker.js. Between runs only the neighbor lists are kept
 // (N x k numbers), so a restart with the same n_neighbors skips the search.
 
-import { squaredDistances, toRows, trustworthiness } from './tsne.js';
+import { squaredDistances } from './tsne.js';
+import { scoreAndReport } from './metrics.js';
 import {
   DEFAULTS, knnRows, smoothKnnDist, fuzzyGraph, findAB,
   spectralInit, pcaInit, rescaleToBox, makeOptimizerState, optimizeEpoch,
@@ -44,7 +46,6 @@ import {
 import { createRunControl, readMatrix } from './runControl.js';
 
 const ROWS_PER_SLICE = 64;  // neighbor rows found between checkpoints
-const TRUST_K = 10;         // neighborhood size for the final trustworthiness score
 
 // Survives between runs. X is small (N x D). knn is the neighbor lists for
 // one value of n_neighbors: N x k indices and distances.
@@ -188,20 +189,13 @@ function postFrame(control, state) {
   control.post({ type: 'frame', iter: state.epoch, positions }, [positions.buffer]);
 }
 
-// Trustworthiness of the finished picture, exactly as worker.js scores t-SNE:
-// the same function from tsne.js, the full data, k = 10. It sorts every row
-// of the high-D distances, about 2 s at N = 2,638, and comes only as one
-// call, so messages that arrive during it are handled as soon as it returns.
+// The scores of the finished picture, exactly as worker.js scores t-SNE: the
+// shared scoreAndReport of src/metrics.js, on the full data, at k = 10.
 async function score(control, X, Y) {
   control.status('scoring');
   if (!(await control.checkpoint())) return;
-
-  if (TRUST_K < X.length / 2) {             // the formula's own limit on k
-    const Dhigh = squaredDistances(X);
-    const Dlow = squaredDistances(toRows(Y));
-    if (!(await control.checkpoint())) return;
-    const value = trustworthiness(Dhigh, Dlow, TRUST_K);
-    control.post({ type: 'metrics', trustworthiness: value, k: TRUST_K });
-    if (!(await control.checkpoint())) return;
-  }
+  await scoreAndReport(X, Y, {
+    checkpoint: () => control.checkpoint(),
+    post: (message, transfer) => control.post(message, transfer),
+  });
 }

@@ -29,7 +29,9 @@
 //         logLikelihood: log p(Y | the parameters of this frame). It never decreases.
 //         lambda: the dropout parameter of this frame.
 //     { type: 'metrics', runId, trustworthiness, k }
-//         Trustworthiness at k = 10 against the pca50 distances: the same
+//     { type: 'preservation', runId, values, mean, k }
+//         Trustworthiness and per-cell neighbor preservation at k = 10
+//         against the pca50 distances (src/metrics.js): the same
 //         high-dimensional yardstick as the other tabs, so the numbers can be
 //         compared, even though ZIFA itself is fitted to the counts.
 //     { type: 'error', runId, message }
@@ -38,7 +40,7 @@
 // state is O(N K + G K^2). Scoring holds two N x N matrices of doubles, as in
 // worker.js.
 
-import { squaredDistances, toRows, trustworthiness } from './tsne.js';
+import { scoreAndReport } from './metrics.js';
 import {
   DEFAULTS, normalizeCounts, initParams, dropoutProbability,
   createEStep, beginEStep, eStepRows, finishEStep, mStep, hasConverged,
@@ -46,7 +48,6 @@ import {
 import { createRunControl, readMatrix } from './runControl.js';
 
 const CELLS_PER_SLICE = 64;   // cells of the E-step between checkpoints
-const TRUST_K = 10;           // neighborhood size for the final trustworthiness score
 const LAMBDA_FIXED_NOTE = 'lambda fixed: update not written yet.';
 const TRUST_NOTE = 'Trustworthiness is measured against the 50 principal components, like the other tabs, although ZIFA is fitted to the counts.';
 
@@ -176,19 +177,15 @@ function dropoutNote(Y, lambda) {
   }
 }
 
-// Trustworthiness of the finished picture with the same function, the same
-// high-dimensional data (pca50) and the same k as every other tab. `notes`
-// are the lines to show with it (nulls are skipped).
+// The scores of the finished picture with the same functions (the shared
+// scoreAndReport of src/metrics.js), the same high-dimensional data (pca50)
+// and the same k as every other tab. `notes` are the lines to show with them
+// (nulls are skipped).
 async function score(control, X, Z, notes) {
   control.status('scoring', null, notes.filter(Boolean).join(' '));
   if (!(await control.checkpoint())) return;
-
-  if (TRUST_K < X.length / 2) {             // the formula's own limit on k
-    const Dhigh = squaredDistances(X);
-    const Dlow = squaredDistances(toRows(Z));
-    if (!(await control.checkpoint())) return;
-    const value = trustworthiness(Dhigh, Dlow, TRUST_K);
-    control.post({ type: 'metrics', trustworthiness: value, k: TRUST_K });
-    if (!(await control.checkpoint())) return;
-  }
+  await scoreAndReport(X, Z, {
+    checkpoint: () => control.checkpoint(),
+    post: (message, transfer) => control.post(message, transfer),
+  });
 }

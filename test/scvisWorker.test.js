@@ -9,6 +9,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { isTsneLossWritten, useTensorFlow, splitHoldOut } from '../src/scvis.js';
 import { squaredDistances, toRows, trustworthiness, mulberry32, randn } from '../src/tsne.js';
+import { scoreEmbedding } from '../src/metrics.js';
 
 // Without the dev dependency there is nothing to test with: skip, and say why.
 const tf = await import('@tensorflow/tfjs').catch(() => null);
@@ -150,6 +151,12 @@ test('a full run reports every phase, one frame per epoch with its losses, and a
   assert.equal(metrics[0].k, 10);
   assert.equal(metrics[0].trustworthiness,
     trustworthiness(squaredDistances(X), squaredDistances(toRows(Float64Array.from(frames.at(-1).positions))), 10));
+  // ...and so is the per-cell neighbor preservation (src/metrics.js).
+  const preservation = seen.filter((m) => m.type === 'preservation');
+  assert.equal(preservation.length, 1);
+  const expected = scoreEmbedding(X, Float64Array.from(frames.at(-1).positions));
+  assert.deepEqual(preservation[0].values, new Float32Array(expected.preservation));
+  assert.equal(preservation[0].mean, expected.meanPreservation);
 
   assert.equal(tf.memory().numTensors, tensorsBefore, 'the run released every tensor it made');
 });
