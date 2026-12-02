@@ -241,6 +241,36 @@ export function csrSelectColumns({ nRows, nCols, nnz, indptr, indices, data }, c
   return csrTranspose({ nRows: g, nCols: nRows, nnz: kept, indptr: genePtr, indices: cellOf, data: valueOf });
 }
 
+// csrFromDense(values, n, d)
+// What it is for: a dense table of counts (a CSV with a column per gene that
+//   was too full to be read sparsely) as the CSR matrix the counts path works on.
+// Input:  values = typed array of n * d whole numbers that are not negative,
+//         row after row.
+// Output: CSR, n x d, with data: Uint32Array and no zero stored.
+// Cost:   O(n d) time; memory of the result.
+export function csrFromDense(values, n, d) {
+  if (values.length !== n * d) throw new RangeError(`expected n x d = ${n} x ${d} values, got ${values.length}`);
+  const indptr = new Uint32Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    let filled = 0;
+    for (let j = 0; j < d; j++) if (values[i * d + j] !== 0) filled += 1;
+    indptr[i + 1] = indptr[i] + filled;
+  }
+  const nnz = indptr[n];
+  const indices = new (d <= 65536 ? Uint16Array : Uint32Array)(nnz);
+  const data = new Uint32Array(nnz);
+  for (let i = 0, at = 0; i < n; i++) {
+    for (let j = 0; j < d; j++) {
+      const value = values[i * d + j];
+      if (value === 0) continue;
+      indices[at] = j;
+      data[at] = value;
+      at += 1;
+    }
+  }
+  return { nRows: n, nCols: d, nnz, indptr, indices, data };
+}
+
 // librarySizes(csr)
 // What it is for: each cell's total count: the sum of its row.
 // Output: Float64Array(nRows).
@@ -927,6 +957,32 @@ function symmetricEigen(M, size) {
 // used as it is; a wider one is reduced by PCA.
 export const MAX_COLUMNS = 50;
 
+// centerColumns(matrix, n, d, unitVariance)
+// What it is for: gives every column of a dense table mean 0 and, if asked,
+//   variance 1 (n - 1 in the denominator). A column with no variation
+//   becomes all 0 either way.
+// Input:  matrix = Float32Array(n * d), row after row. CHANGED IN PLACE.
+//         unitVariance = true to also divide each column by its standard deviation.
+// Output: the same array.
+// Cost:   O(n d) time, no extra memory.
+export function centerColumns(matrix, n, d, unitVariance = false) {
+  if (!(matrix instanceof Float32Array) || matrix.length !== n * d) throw new RangeError(`matrix must be a Float32Array of n x d = ${n} x ${d} numbers`);
+  for (let j = 0; j < d; j++) {
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += matrix[i * d + j];
+    const mean = sum / n;
+    let squares = 0;
+    for (let i = 0; i < n; i++) {
+      const centered = matrix[i * d + j] - mean;
+      squares += centered * centered;
+    }
+    const sd = unitVariance && n > 1 ? Math.sqrt(squares / (n - 1)) : 1;
+    const scale = sd > 0 ? 1 / sd : 0;
+    for (let i = 0; i < n; i++) matrix[i * d + j] = (matrix[i * d + j] - mean) * scale;
+  }
+  return matrix;
+}
+
 // numericToPca(matrix, n, d, { seed, maxColumns })
 // What it is for: a CSV of measurements that are not counts (principal
 //   components someone already computed, protein levels, any numeric table).
@@ -944,24 +1000,10 @@ export const MAX_COLUMNS = 50;
 //         With method 'centered', scores is `matrix` itself.
 // Cost:   O(n d) time for the centering; randomizedPCA's cost when d > 50.
 export function numericToPca(matrix, n, d, { seed = 42, maxColumns = MAX_COLUMNS } = {}) {
-  if (!(matrix instanceof Float32Array) || matrix.length !== n * d) throw new RangeError(`matrix must be a Float32Array of n x d = ${n} x ${d} numbers`);
   const reduce = d > maxColumns;
-  for (let j = 0; j < d; j++) {
-    let sum = 0;
-    for (let i = 0; i < n; i++) sum += matrix[i * d + j];
-    const mean = sum / n;
-    let squares = 0;
-    for (let i = 0; i < n; i++) {
-      const centered = matrix[i * d + j] - mean;
-      squares += centered * centered;
-    }
-    // Only before a PCA: divide by the standard deviation (n - 1).
-    const sd = reduce && n > 1 ? Math.sqrt(squares / (n - 1)) : 1;
-    const scale = sd > 0 ? 1 / sd : 0;
-    for (let i = 0; i < n; i++) matrix[i * d + j] = (matrix[i * d + j] - mean) * scale;
-  }
+  centerColumns(matrix, n, d, reduce);                 // unit variance only before a PCA
   if (!reduce) return { scores: matrix, k: d, method: 'centered', varianceRatio: null };
-  const { scores, k, varianceRatio } = randomizedPCA(matrix, n, d, maxColumns, { seed });
+  const { scores, k, varianceRatio } = randomizedPCA(matrix, n, d, maxColumns, { seed, powerIters: choosePowerIters(n, d, maxColumns) });
   return { scores, k, method: 'pca', varianceRatio };
 }
 
