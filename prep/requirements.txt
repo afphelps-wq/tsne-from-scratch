@@ -1,6 +1,12 @@
-# For prep/prepare_pbmc3k.py only. The page itself needs no Python. Python 3.11+.
+# For the prep scripts only. The page itself needs no Python. Python 3.11+.
 # The committed data files were made with scanpy 1.13.0, scikit-learn 1.9.1,
-# numpy 2.5.5 on Python 3.13.
+# numpy 2.5.5, scikit-misc 0.5.3 and umap-learn 0.6.0 on Python 3.13.
 scanpy>=1.10
 scikit-learn>=1.4
 numpy>=1.26
+# prepare_counts.py only:
+scikit-misc>=0.3      # the loess fit behind highly_variable_genes(flavor='seurat_v3')
+umap-learn>=0.5       # the UMAP reference in data/reference_v2.json
+# Optional, also prepare_counts.py: the ZIFA reference. It is not on PyPI:
+#   pip install git+https://github.com/epierson9/ZIFA
+# Without it the script still runs and writes "zifa": null.
