@@ -21,8 +21,9 @@
 //         mean: their average
 
 import { squaredDistances, toRows, trustworthiness } from './tsne.js';
+import { scoringK } from './limits.js';
 
-export const SCORE_K = 10;    // neighborhood size of both scores, on every tab
+export const SCORE_K = 10;    // neighborhood size of both scores, on every tab (fewer only for data of under 22 cells: scoringK)
 
 // nearestNeighbors(Dsq, k)
 // What it is for: each point's k nearest other points, read off a matrix of
@@ -113,12 +114,13 @@ export function knnPreservation(knnHigh, knnLow) {
 //   and for Node. (Workers use scoreAndReport, the same steps with
 //   checkpoints between them.)
 // Input:  X = N rows of D numbers, the original data; Y = Float64Array(2N)
-//         or any flat [x0, y0, x1, y1, ...] array, the picture; k = 10.
+//         or any flat [x0, y0, x1, y1, ...] array, the picture;
+//         k = 10, or what scoringK allows for very small data.
 // Output: { trustworthiness, preservation: Float64Array(N), meanPreservation, k }
 // Cost:   time O(N^2 D) for the distances + O(N^2 log N) for
 //         trustworthiness's ranking (about 2 s at N = 2,638); memory two
 //         N x N matrices of doubles.
-export function scoreEmbedding(X, Y, k = SCORE_K) {
+export function scoreEmbedding(X, Y, k = scoringK(X.length, SCORE_K)) {
   const Dhigh = squaredDistances(X);
   const Dlow = squaredDistances(toRows(Y));
   const preservation = knnPreservation(nearestNeighbors(Dhigh, k), nearestNeighbors(Dlow, k));
@@ -140,13 +142,15 @@ export function scoreEmbedding(X, Y, k = SCORE_K) {
 //           means the run was cancelled.
 //         post = (message, transferList) => void: sends a message to the page
 //           (the worker adds its runId).
-//         k = neighborhood size (10).
+//         k = neighborhood size: 10, or fewer for data of under 22 cells
+//           (scoringK in src/limits.js).
 // Output: a promise of true if scoring finished, false if it was cancelled.
 //         If k is too large for N (the trustworthiness formula needs
-//         k < N / 2), nothing is scored and true is returned.
+//         k < N / 2) or there are too few cells for any k, nothing is
+//         scored and true is returned.
 // Cost:   as scoreEmbedding. The two N x N matrices are released on return.
-export async function scoreAndReport(X, Y, { checkpoint, post, k = SCORE_K }) {
-  if (!(k < X.length / 2)) return true;       // the formula's own limit on k
+export async function scoreAndReport(X, Y, { checkpoint, post, k = scoringK(X.length, SCORE_K) }) {
+  if (!(k >= 1 && k < X.length / 2)) return true;   // the formula's own limit on k
   const Dhigh = squaredDistances(X);
   const Dlow = squaredDistances(toRows(Y));
   if (!(await checkpoint())) return false;

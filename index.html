@@ -45,7 +45,7 @@
 
         <section class="plot-panel" aria-label="Plot">
           <canvas class="plot-canvas" role="img" aria-label="Animated plot of the cells, colored by cell type"></canvas>
-          <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for its cell type.</p>
+          <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for <span class="plot-hint-what">its cell type</span>.</p>
         </section>
 
         <section class="controls-panel" aria-label="Controls">
@@ -80,33 +80,36 @@
 
       <!-- The Compare tab's view, shown in place of the grid above. src/compare.js fills it. -->
       <div class="compare-view is-hidden">
+        <!-- Every "10" in here is the scores' neighborhood size, in a .scoring-k span:
+             main.js sets them all from the dataset (fewer only for data of under 22 cells). -->
         <div class="toggle">
           <label class="toggle-label"><input class="toggle-input compare-color-toggle" type="checkbox" aria-describedby="compare-color-hint">Color by neighbor preservation</label>
-          <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its 10 nearest neighbors in the data are still among its 10 nearest in that picture.</p>
+          <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its <span class="scoring-k">10</span> nearest neighbors in the data are still among its <span class="scoring-k">10</span> nearest in that picture.</p>
         </div>
 
         <ul class="legend-list compare-legend-list" aria-label="Cell types"><!-- built by main.js from the dataset's active label column --></ul>
         <!-- The color scale of the toggle above: a bar from "none kept" to "all kept". -->
-        <p class="ramp-legend is-hidden"><span>0 of 10 neighbors kept</span><span class="ramp-legend-bar"></span><span>all 10 kept</span></p>
+        <p class="ramp-legend is-hidden"><span>0 of <span class="scoring-k">10</span> neighbors kept</span><span class="ramp-legend-bar"></span><span>all <span class="scoring-k">10</span> kept</span></p>
 
         <div class="compare-grid"><!-- one panel per algorithm, built by compare.js --></div>
 
         <div class="table-scroll">
           <table class="metrics-table">
+            <!-- main.js adds the name of the dataset to the caption. -->
             <caption class="metrics-caption">Scores of the pictures above</caption>
             <thead>
               <tr>
                 <th scope="col">Algorithm</th>
                 <!-- &shy; = a place where this long word may break, with a hyphen, on a narrow screen -->
-                <th scope="col">Trust&shy;worthiness <span class="metrics-unit">(k = 10)</span></th>
-                <th scope="col">Neighbors kept <span class="metrics-unit">(mean, k = 10)</span></th>
+                <th scope="col">Trust&shy;worthiness <span class="metrics-unit">(k = <span class="scoring-k">10</span>)</span></th>
+                <th scope="col">Neighbors kept <span class="metrics-unit">(mean, k = <span class="scoring-k">10</span>)</span></th>
                 <th scope="col">Runtime</th>
               </tr>
             </thead>
             <tbody class="metrics-body"><!-- one row per algorithm, built by compare.js --></tbody>
           </table>
         </div>
-        <p class="compare-note">Trustworthiness is 1 when every cell's 10 nearest neighbors in the picture are also among its 10 nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its 10 nearest in the data, the share still among its 10 nearest in the picture, averaged over cells. Both are measured against the 50 principal components, for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js.</p>
+        <p class="compare-note">Trustworthiness is 1 when every cell's <span class="scoring-k">10</span> nearest neighbors in the picture are also among its <span class="scoring-k">10</span> nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its <span class="scoring-k">10</span> nearest in the data, the share still among its <span class="scoring-k">10</span> nearest in the picture, averaged over cells. Both are measured against the numbers the tabs were given (for PBMC3k, its 50 principal components), for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js.</p>
       </div>
     </div>
 
