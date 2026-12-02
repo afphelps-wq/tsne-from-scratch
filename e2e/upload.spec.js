@@ -307,3 +307,22 @@ test('9. the page around the playground: one heading, section links that do not 
   await expect(page.getByRole('contentinfo')).toContainText('AI assistance');
   await expectNoSidewaysScroll(page);
 });
+
+test('10. the About page: its five cards, the same top bar and footer, and the way back', async ({ page }) => {
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'About' }).click();
+  await expect(page).toHaveURL(/about\.html$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('About this project');
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Why this project', 'Data', 'What I wrote / what AI wrote', "How it's tested", 'Links']);
+  await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'About' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.top-readout')).toContainText('PBMC3k');
+  await expect(page.getByRole('contentinfo')).toContainText('AI assistance');
+  // The page has no script of its own.
+  expect(await page.locator('script').count()).toBe(0);
+  await expectNoSidewaysScroll(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expectNoSidewaysScroll(page);
+
+  // Back to the playground: the app is there and starts.
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Playground' }).click();
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
+});
