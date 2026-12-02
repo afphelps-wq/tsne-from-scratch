@@ -42,6 +42,11 @@ test('every entry has the required fields', () => {
     const where = `entry "${entry.id}"`;
     assert.ok(isText(entry.label), `${where}: label`);
     assert.ok(isText(entry.intro), `${where}: intro`);
+    if ('introAny' in entry) {
+      assert.ok(isText(entry.introAny), `${where}: introAny`);
+      // The wording for any data must not promise what only PBMC3k has.
+      assert.ok(!/blood|by 50 numbers|'s 50 numbers|counts of 500 genes/.test(entry.introAny), `${where}: introAny still speaks of the built-in data`);
+    }
     assert.ok(isText(entry.worker) && entry.worker.endsWith('.js'), `${where}: worker`);
     assert.ok(existsSync(repoFile(entry.worker)), `${where}: worker file ${entry.worker} does not exist`);
 
