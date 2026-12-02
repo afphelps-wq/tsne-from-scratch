@@ -84,7 +84,19 @@ createRunControl({
 // URL); in the browser it comes from the CDN.
 let library = null;
 async function tensorFlow() {
-  if (!library) library = globalThis.tf || await import(TF_URL);
+  if (library) return library;
+  if (globalThis.tf) {
+    library = globalThis.tf;
+  } else {
+    try {
+      library = await import(TF_URL);
+    } catch (err) {
+      // Offline, or the CDN is blocked: say that, not the browser's
+      // "Failed to fetch dynamically imported module". Nothing is cached, so
+      // Restart tries the download again.
+      throw new Error(`Could not load TensorFlow.js from cdn.jsdelivr.net, which the scvis tab needs (${err.message}). The other tabs do not use it.`);
+    }
+  }
   return library;
 }
 
@@ -139,7 +151,7 @@ async function run(options, control) {
 
   const model = createModel({ inputDim: D, seed: settings.seed, learningRate: settings.learningRate });
   try {
-    const Y = await train_(control, model, { X, train, held, B, tsneWeight, note, settings });
+    const Y = await trainModel(control, model, { X, train, held, B, tsneWeight, note, settings });
     if (!Y) return;                             // cancelled
     await score(control, X, Y);
   } finally {
@@ -149,7 +161,7 @@ async function run(options, control) {
 
 // Phase 'training'. Returns the final positions as doubles (for scoring), or
 // null if the run was cancelled.
-async function train_(control, model, { X, train, held, B, tsneWeight, note, settings }) {
+async function trainModel(control, model, { X, train, held, B, tsneWeight, note, settings }) {
   const N = X.length;
   const D = model.inputDim;
   const scaled = cache.scaled;
