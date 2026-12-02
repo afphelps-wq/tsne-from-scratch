@@ -9,10 +9,10 @@ import { normalizeCounts, runZIFA, updateLambda, dropoutProbability } from '../s
 import { squaredDistances, toRows, trustworthiness, mulberry32, randn } from '../src/tsne.js';
 import { scoreEmbedding } from '../src/metrics.js';
 
-// updateLambda and dropoutProbability are stubs for the author to write
-// (src/zifa.js). The worker runs either way (it holds lambda fixed and says
-// so), so the tests here run either way too; these two flags only choose
-// which wording of the status notes to expect.
+// updateLambda and dropoutProbability were once stubs (functions that throw
+// 'TODO: implement'). The worker still runs if either ever is again (it holds
+// lambda fixed and says so), and the tests here pass either way; these two
+// flags only choose which wording of the status notes to expect.
 const stubbed = (call) => { try { call(); return false; } catch (err) { return err.message === 'TODO: implement'; } };
 const LAMBDA_STUBBED = stubbed(() => updateLambda({ sumEx2Zero: 1 }, { values: Float64Array.from([1, 2]) }, 0.1));
 const DROPOUT_STUBBED = stubbed(() => dropoutProbability(1, 0.1));

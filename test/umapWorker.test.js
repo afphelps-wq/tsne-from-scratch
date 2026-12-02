@@ -10,15 +10,9 @@ import { runUMAP, smoothKnnDist } from '../src/umap.js';
 import { squaredDistances, toRows, trustworthiness, mulberry32, randn } from '../src/tsne.js';
 import { scoreEmbedding } from '../src/metrics.js';
 
-// smoothKnnDist is a stub for the author to write (src/umap.js). A run cannot
-// get past its 'graph' phase without it, so the tests that need a whole run
-// are marked `todo`: they run and fail, and node --test reports a failing
-// todo test without counting it as a failure. Once the function is written
-// and they pass, delete TODO from each of them.
-const TODO = { todo: 'smoothKnnDist is still a stub in src/umap.js' };
-
-// Is it still the stub? Only used to skip the one test that checks what the
-// page shows WHILE it is a stub, which stops being true the day it is written.
+// Is smoothKnnDist a stub (a function that throws 'TODO: implement')? It is
+// not, but the worker still knows what to tell the page if it ever is again.
+// This flag keeps the one test of that message, and skips it otherwise.
 const STUBBED = (() => {
   try { smoothKnnDist(new Float64Array([0, 1, 0, 1]), 2); return false; } catch (err) { return err.message === 'TODO: implement'; }
 })();
@@ -99,8 +93,7 @@ const FOREVER = 1e9;   // an epoch count no test waits for
 
 
 /**********************************************
- *   Works whether or not smoothKnnDist is    *
- *   written: everything up to the graph      *
+ *         Everything up to the graph         *
  **********************************************/
 
 test('start before any data is an error, not a crash', { timeout: 30000 }, async () => {
@@ -217,10 +210,10 @@ test('bad settings and bad data come back as error messages', { timeout: 30000 }
 
 
 /**********************************************
- *     Whole runs: need smoothKnnDist         *
+ *                 Whole runs                 *
  **********************************************/
 
-test('a full run reports every phase in order and ends exactly where runUMAP ends', { ...TODO, timeout: 30000 }, async () => {
+test('a full run reports every phase in order and ends exactly where runUMAP ends', { timeout: 30000 }, async () => {
   cursor = inbox.length;
   sendData();
   send(startMsg(60));
@@ -263,7 +256,7 @@ test('a full run reports every phase in order and ends exactly where runUMAP end
   assert.equal(preservation[0].k, 10);
 });
 
-test('pause holds the layout in place, resume continues it, stop ends it', { ...TODO, timeout: 30000 }, async () => {
+test('pause holds the layout in place, resume continues it, stop ends it', { timeout: 30000 }, async () => {
   cursor = inbox.length;
   send(startMsg(61, { nEpochs: FOREVER }));
   await readUntil(isFrameFrom(5));
@@ -288,7 +281,7 @@ test('pause holds the layout in place, resume continues it, stop ends it', { ...
   assert.equal(inbox.length, whenStopped, 'nothing after stop');
 });
 
-test('a new start replaces the run in progress and reuses its neighbors', { ...TODO, timeout: 30000 }, async () => {
+test('a new start replaces the run in progress and reuses its neighbors', { timeout: 30000 }, async () => {
   cursor = inbox.length;
   send(startMsg(62, { nEpochs: FOREVER }));
   await readUntil(isFrameFrom(5));
@@ -308,7 +301,7 @@ test('a new start replaces the run in progress and reuses its neighbors', { ...T
     new Float32Array(runUMAP(X, { nNeighbors: 20, minDist: 0.1, nEpochs: 40, seed: 7 }).Y));
 });
 
-test('options left out of start take the defaults of umap-learn', { ...TODO, timeout: 60000 }, async () => {
+test('options left out of start take the defaults of umap-learn', { timeout: 60000 }, async () => {
   cursor = inbox.length;
   send({ type: 'start', runId: 65 });
   const seen = await readUntil(isPhase('done'));

@@ -23,14 +23,9 @@ if (tf) {
   useTensorFlow(tf);
 }
 
-// tsneLossOnBatch is a stub for the author to write (src/scvis.js), so the
-// tests that call it are marked `todo`: they run and fail, and node --test
-// reports a failing todo test without counting it as a failure. Once the
-// function is written and they pass, delete TODO from each of them.
-const TODO = { ...NEEDS_TF, todo: 'tsneLossOnBatch is still a stub in src/scvis.js' };
-
-// Is it still the stub? Only used to skip the one test that checks what
-// happens WHILE it is a stub.
+// Is tsneLossOnBatch a stub (a function that throws 'TODO: implement')? It is
+// not, but the code still copes if it ever is again; this flag keeps the one
+// test of that, and skips it otherwise.
 const STUBBED = tf ? !isTsneLossWritten() : false;
 
 const close = (a, b, tolerance, what = '') => assert.ok(Math.abs(a - b) <= tolerance, `${what} ${a} is not within ${tolerance} of ${b}`);
@@ -82,7 +77,7 @@ test('batchP rejects a perplexity the minibatch is too small for', () => {
 
 
 /**********************************************
- *      tsneLossOnBatch (YOU WRITE)           *
+ *               tsneLossOnBatch              *
  **********************************************/
 
 // A 20-point example: P from 20 cells in three blobs, and a 2D layout that is
@@ -96,7 +91,7 @@ function tsneExample() {
   return { B, rows, P: batchP(X, 5), Y };
 }
 
-test('tsneLossOnBatch matches klDivergence from tsne.js on a 20-point example (within 1e-5)', TODO, () => {
+test('tsneLossOnBatch matches klDivergence from tsne.js on a 20-point example (within 1e-5)', NEEDS_TF, () => {
   const { B, rows, P, Y } = tsneExample();
   const { num, Z } = computeQ(Y);
   const expected = klDivergence(rows, num, Z);
@@ -109,7 +104,7 @@ test('tsneLossOnBatch matches klDivergence from tsne.js on a 20-point example (w
   close(value, expected, 1e-5, 'KL(P || Q)');
 });
 
-test('tsneLossOnBatch has the right gradient: finite differences, and the formula in tsne.js', TODO, () => {
+test('tsneLossOnBatch has the right gradient: finite differences, and the formula in tsne.js', NEEDS_TF, () => {
   const { B, rows, P, Y } = tsneExample();
   const Ptensor = tf.tensor2d(P, [B, B]);
   const grad = tf.tidy(() => tf.grad((z) => tsneLossOnBatch(Ptensor, z))(tf.tensor2d(Float32Array.from(Y), [B, 2])).dataSync());
@@ -131,7 +126,7 @@ test('tsneLossOnBatch has the right gradient: finite differences, and the formul
   for (let at = 0; at < 2 * B; at++) close(grad[at], exact[at], 1e-4 * (1 + Math.abs(exact[at])), `gradient[${at}]`);
 });
 
-test('tsneLossOnBatch is 0 when Q equals P, and ignores entries of P that are 0', TODO, () => {
+test('tsneLossOnBatch is 0 when Q equals P, and ignores entries of P that are 0', NEEDS_TF, () => {
   // Three points at the corners of an equilateral triangle: every q_ij is 1/6.
   const z = tf.tensor2d([0, 0, 1, 0, 0.5, Math.sqrt(3) / 2], [3, 2]);
   const sixth = 1 / 6;
@@ -274,7 +269,7 @@ test('klWeight is the reference code\'s schedule: D / iteration, never below 0.1
  **********************************************/
 
 // Train a fresh model on three blobs for `steps` steps, without the t-SNE
-// term (so this runs while tsneLossOnBatch is a stub), and return every
+// term (the autoencoder on its own), and return every
 // step's result plus the final picture.
 function trainBlobs({ seed, steps, klWeight: weight = 1 }) {
   const N = 96, D = 8;
@@ -350,7 +345,7 @@ test('trainStep and embedAll do not leak tensors: the count is flat over 50 step
   assert.equal(tf.memory().numTensors, before, 'disposeModel releases everything the model owned');
 });
 
-test('trainStep with a t-SNE term reports it, lowers it, and still does not leak', { ...TODO, timeout: 120000 }, () => {
+test('trainStep with a t-SNE term reports it, lowers it, and still does not leak', { ...NEEDS_TF, timeout: 120000 }, () => {
   const N = 90, D = 8;
   const rows = blobs(N, D, 13);
   const X = flatten(rows);

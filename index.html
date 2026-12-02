@@ -3,13 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>t-SNE from scratch</title>
+  <title>t-SNE from scratch, with UMAP, scvis and ZIFA</title>
+  <meta name="description" content="Four ways to draw the same 2,638 blood cells in 2D, running in your browser: t-SNE, UMAP, scvis and ZIFA, with their scores side by side.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="page">
     <header>
       <h1 class="page-title">t-SNE from scratch</h1>
+      <!-- The page began as t-SNE alone and kept its name; this line says what else is here. -->
+      <p class="page-tagline">Four ways to draw single cells in 2D: t-SNE, UMAP, scvis and ZIFA, on PBMC3k or your own data.</p>
       <!-- Which data every tab works on. main.js fills in the name and builds the
            buttons (test/uploadPlan.test.js checks that this text and main.js's
            stay the same, so the page does not jump when the data arrives). -->
@@ -22,6 +26,9 @@
       <!-- Why a tab cannot be opened with the current dataset. Empty and hidden when every tab can. -->
       <p class="tab-note is-hidden" id="tab-note"></p>
     </header>
+
+    <!-- Shown only where scripts are switched off: without them there is no page. -->
+    <noscript><p class="error-banner">This page computes and draws everything in your browser, so it needs JavaScript. Turn it on and reload.</p></noscript>
 
     <!-- Everything in here belongs to the selected tab. main.js fills it from
          that tab's entry in src/algorithms.js and from the tab's own state. -->
@@ -113,6 +120,9 @@
       </div>
     </div>
 
+    <footer class="page-footer">
+      <p>Built-in data: PBMC3k, 2,638 human blood cells measured by 10x Genomics, as prepared by scanpy. Nothing is uploaded, your own files included: every picture is computed in your browser. <a href="https://github.com/afphelps-wq/tsne-from-scratch">Source code on GitHub</a>.</p>
+    </footer>
     <p class="tooltip is-hidden" role="tooltip"></p>
   </main>
 

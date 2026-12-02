@@ -32,10 +32,10 @@
  *
  *   normalizeCounts     raw counts -> Y = log2(1 + counts per 10,000), sparse
  *   initParams          starting A, mu, sigma^2 (plain factor analysis) and lambda (from the zero fractions)
- *   dropoutProbability  exp(-lambda x^2)                                     (YOU WRITE)
+ *   dropoutProbability  exp(-lambda x^2)
  *   eStep               E[z], E[z z^T] per cell; sums of E[x], E[x^2], E[x z] over the zeros
  *   mStep               closed-form A, mu, sigma^2; then updateLambda
- *   updateLambda        the one parameter with no closed form                (YOU WRITE)
+ *   updateLambda        the one parameter with no closed form
  *   logLikelihood       log p(Y | parameters), exactly: the number EM must not lower
  *   runZIFA             all of it, for tests and Node
  *
@@ -388,8 +388,8 @@ function orthonormalize(V, K, G) {
 // squared error summed over genes, to each gene's observed fraction of zeros
 // (paper Section 1.5). This is the model's dropout curve (Eq. 3) evaluated at
 // a gene's typical expression; the formula is written out here, and not taken
-// from dropoutProbability, so that a start exists while that function is
-// still a stub. One-dimensional Gauss-Newton with step halving, from 0.05.
+// from dropoutProbability, because its derivative is needed alongside it.
+// One-dimensional Gauss-Newton with step halving, from 0.05.
 // O(G) per step.
 function fitInitialLambda(nonZeroMean, count, N) {
   const G = count.length;
@@ -438,7 +438,9 @@ function fitInitialLambda(nonZeroMean, count, N) {
  *            3. The dropout model            *
  **********************************************/
 
-// dropoutProbability(x, lambda)                                      (YOU WRITE)
+// dropoutProbability(x, lambda)
+// (Originally marked "YOU WRITE" for the author. Implemented by Claude on
+// 2026-12-02 at the author's request.)
 // What it is for: the one assumption that makes ZIFA different from factor
 //   analysis. If a gene's true (log) expression in a cell is x, how likely is
 //   it that the measurement comes out as 0 anyway?
@@ -452,9 +454,9 @@ function fitInitialLambda(nonZeroMean, count, N) {
 // Used by: the worker, to say in the status panel what the fitted lambda
 //   means for a typical gene. The EM steps below do not call it (they need
 //   lambda only through the combinations 1 / (1 + 2 lambda sigma^2) and
-//   log(1 - exp(-lambda y^2))), so the tab runs while this is a stub.
+//   log(1 - exp(-lambda y^2))).
 export function dropoutProbability(x, lambda) {
-  throw new Error('TODO: implement');
+  return Math.exp(-lambda * x * x);       // Eq. 3. x * x, so +x and -x drop out alike
 }
 
 
@@ -850,7 +852,9 @@ function choleskySolve(L, K, v) {
  *                5. The M-step               *
  **********************************************/
 
-// updateLambda(stats, Y, lambda)                                     (YOU WRITE)
+// updateLambda(stats, Y, lambda)
+// (Originally marked "YOU WRITE" for the author. Implemented by Claude on
+// 2026-12-02 at the author's request, so that ZIFA fits its dropout rate.)
 // What it is for: the M-step for lambda, the one parameter of ZIFA that has
 //   no closed-form update (paper Section 1.2.3: "All updates are analytic
 //   except for lambda which we optimize numerically").
@@ -870,22 +874,70 @@ function choleskySolve(L, K, v) {
 //
 //   Q is concave (Q'' < 0 everywhere), so it has exactly one maximum, where
 //   Q' = 0; Q' is positive to the left of it and negative to the right. That
-//   makes this a one-dimensional root-finding problem for Q', and any method
-//   that keeps a bracket is safe: Newton's method on Q' with a bisection
-//   fallback, or Brent's method. Write it from scratch (no library).
-//   (1 - exp(-t) loses digits for small t: use -Math.expm1(-t).)
+//   makes this a one-dimensional root-finding problem for Q'.
+// Method: Newton's method on Q', kept honest by a bracket. Each step
+//   evaluates Q' and Q'' in one pass over the non-zero entries,
+//
+//     Q''(lambda) = - sum over non-zero entries of  y^4 exp(-lambda y^2) / (1 - exp(-lambda y^2))^2
+//
+//   and moves to lambda - Q' / Q''. The sign of Q' says which side of the
+//   maximum the current lambda is on, so every evaluation tightens a bracket
+//   [lo, hi] around it. Q' is convex as well as decreasing, which makes
+//   Newton cautious from the left (it never overshoots) but wild from the
+//   right (a step can land below 0); a step that leaves the bracket is
+//   replaced by its midpoint, or by doubling while no upper end is known yet.
+//   Starting from the previous iteration's lambda, EM needs 2 to 6 steps.
+//   (1 - exp(-t) loses digits for small t, hence -Math.expm1(-t).)
 // Input:  stats  = from eStep; only stats.sumEx2Zero is needed.
 //         Y      = the sparse data; only Y.values (the non-zero y_ij).
-//         lambda = the current value: a good starting point.
-// Output: the maximizing lambda, a positive number. (The reference code keeps
-//         it at or above 1e-8.)
-// Cost:   O(nnz) per evaluation of Q', a few dozen evaluations.
-// While this throws, mStep keeps lambda at its current value (so it stays at
-// initParams's estimate for the whole run) and the worker says "lambda fixed:
-// update not written yet". EM still works: it then maximizes over A, mu and
-// sigma^2 only, and the likelihood still never decreases.
+//         lambda = the current value: the starting point.
+// Output: the maximizing lambda. Kept within [1e-8, 1e8]: the lower end is
+//         the reference code's bound; the upper end is only reached by data
+//         with no zeros at all (T = 0), where "never drop anything" has no
+//         largest value.
+// Cost:   O(nnz) per step, a handful of steps; no allocation.
+// If this is ever a stub again (a function that throws 'TODO: implement'),
+// mStep keeps lambda at its current value (so it stays at initParams's
+// estimate for the whole run) and the worker says "lambda fixed: update not
+// written yet". EM still works then: it maximizes over A, mu and sigma^2
+// only, and the likelihood still never decreases.
 export function updateLambda(stats, Y, lambda) {
-  throw new Error('TODO: implement');
+  const MIN_LAMBDA = 1e-8, MAX_LAMBDA = 1e8;
+  const zeroTotal = stats.sumEx2Zero;           // T: the sum of E[x^2] over the zero entries
+  const values = Y.values;
+  // With no non-zero entry there is nothing to hold lambda down: Q = -lambda T
+  // is largest at the smallest lambda allowed.
+  if (values.length === 0) return MIN_LAMBDA;
+
+  let lo = MIN_LAMBDA;                          // Q' > 0 here: the maximum is to the right
+  let hi = Infinity;                            // Q' < 0 here, once such a point has been seen
+  let current = Math.min(Math.max(lambda, MIN_LAMBDA), MAX_LAMBDA);
+  if (!Number.isFinite(current)) current = INITIAL_LAMBDA;
+
+  for (let step = 0; step < 100; step++) {
+    // Q' and Q'' at `current`, in one pass over the non-zero entries.
+    let slope = -zeroTotal;
+    let curvature = 0;
+    for (let t = 0; t < values.length; t++) {
+      const y2 = values[t] * values[t];
+      const kept = -Math.expm1(-current * y2);  // 1 - exp(-lambda y^2): the chance this entry was NOT dropped
+      const ratio = (1 - kept) / kept;          // exp(-lambda y^2) / (1 - exp(-lambda y^2))
+      slope += y2 * ratio;
+      curvature -= y2 * y2 * ratio / kept;
+    }
+
+    if (slope > 0) lo = current; else hi = current;         // which side of the maximum this point is on
+
+    let next = current - slope / curvature;                 // the Newton step (curvature < 0, so no division by 0 or wrong direction)
+    if (!(next > lo && next < hi)) {                        // it left the bracket (or is NaN):
+      next = hi === Infinity ? current * 2 : (lo + hi) / 2;  // double while unbounded, otherwise bisect
+    }
+    if (next >= MAX_LAMBDA) return MAX_LAMBDA;              // T = 0: no maximum to find
+    // Converged: the step no longer changes lambda in its 12th digit.
+    if (Math.abs(next - current) <= 1e-12 * current) return next;
+    current = next;
+  }
+  return current;
 }
 
 // solveGenes(N, G, K, sumZ, sumZZ, sumX, sumXZ, sumX2)
@@ -955,10 +1007,10 @@ function solveGenes(N, G, K, sumZ, sumZZ, sumX, sumXZ, sumX2) {
 //       sigma_j^2 = (1/N) sum over cells of E[(x_ij - m_ij)^2]
 //                 = (1/N) ( sum E[x^2] - 2 (a_j . sum E[x z] + mu_j sum E[x])
 //                           + a_j^T (sum E[z z^T]) a_j + 2 mu_j a_j . sum E[z] + N mu_j^2 )
-//   lambda: updateLambda (above). If it is still a stub, lambda is kept.
+//   lambda: updateLambda (above). If that is a stub, lambda is kept.
 // Input:  stats = from eStep (it carries the old parameters); Y = the data.
 // Output: params = { g, k, A, mu, sigma2, lambda, lambdaUpdated }: new
-//         arrays; lambdaUpdated is false if updateLambda is not written yet.
+//         arrays; lambdaUpdated is false only if updateLambda is a stub.
 // Cost:   O(K^3 + G K^2) time plus whatever updateLambda takes; O(G K) memory.
 export function mStep(stats, Y) {
   const { n: N, g: G, k: K, sumZ, sumZZ, sumX, sumXZ, sumX2 } = stats;
@@ -1015,7 +1067,7 @@ export function logLikelihood(params, Y) {
 //         logLikelihoods[t] = log p(Y | parameters after t M-steps); it has
 //           iterations + 1 entries and never decreases.
 //         converged = true if the last improvement was below tol x |log-likelihood|.
-//         lambdaUpdated = false if updateLambda is still a stub (lambda is
+//         lambdaUpdated = false only if updateLambda is a stub (lambda is
 //           then initParams's estimate).
 // Cost:   (iterations + 1) E-steps and `iterations` M-steps.
 export function runZIFA(Y, K = DEFAULTS.k, {
