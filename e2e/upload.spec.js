@@ -221,20 +221,23 @@ test('5. a 12,000-cell CSV is subsampled to 5,000, and the notes say so', async 
 });
 
 test('6. a malformed CSV shows its error in place, and loads once the plan is fixed', async ({ page }, testInfo) => {
-  // 6,000 lines; line 5,002 has a word where a number belongs, far past what the preview reads.
-  await chooseFiles(page, writeTable(testInfo, 'broken.csv', 6000, 5000));
+  // 4,000 lines; line 3,502 has a word where a number belongs, far past what
+  // the preview reads. (Under the cap on purpose: every line is then parsed.
+  // In a larger file a bad line that falls outside the subsample is never
+  // read, and so never reported.)
+  await chooseFiles(page, writeTable(testInfo, 'broken.csv', 4000, 3500));
   await dialog(page).getByRole('button', { name: 'Load dataset' }).click();
   const error = dialog(page).locator('.upload-error');
   await expect(error).toBeVisible();
   await expect(error).toHaveAttribute('role', 'alert');
-  await expect(error).toHaveText('broken.csv, line 5,002: "oops" in column "x" is not a number. In the preview, give that column the role "label" or "ignore", or correct the value.');
+  await expect(error).toHaveText('broken.csv, line 3,502: "oops" in column "x" is not a number. In the preview, give that column the role "label" or "ignore", or correct the value.');
   await expect(dialog(page)).toBeVisible();
   await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
 
   // What the message suggests: column "x" is no longer read as numbers.
   await dialog(page).getByLabel('x', { exact: true }).selectOption('ignore');
   await load(page);
-  await expect(page.locator('.dataset-name')).toHaveText('Dataset: broken (5,000 cells, your data)');
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: broken (4,000 cells, your data)');
 });
 
 test('7. "Back to PBMC3k" restores the built-in data: t-SNE ends at trustworthiness 0.898', async ({ page }) => {
