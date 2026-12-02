@@ -6,7 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { formatRuntime, parseHexColor, rampColor, preservationColors } from '../src/compare.js';
+import { formatRuntime, parseHexColor, rampColor, preservationColors, panelState, runSummary, HELD_TEXT } from '../src/compare.js';
+import { ALGORITHMS, SHARED_PHASES } from '../src/algorithms.js';
 
 const close = (a, b, tolerance = 1e-12) => assert.ok(Math.abs(a - b) <= tolerance, `${a} is not within ${tolerance} of ${b}`);
 
@@ -67,3 +68,86 @@ test('the scale in style.css is one hue running from light to dark, and visible 
   // One hue: blue is the strongest channel of every stop.
   assert.ok(stops.every(([r, g, b]) => b > r && b > g));
 });
+
+/**********************************************
+ *   What a panel shows for its tab's run     *
+ **********************************************/
+
+// A t-SNE run part-way through its iterations, as main.js describes it.
+const RUNNING = {
+  label: 't-SNE', unavailable: null, error: null, held: false, connected: true,
+  phase: 'optimizing', statusText: 'Optimizing the layout...', progress: '420 / 1000', hasPicture: true,
+};
+const NBSP = ' ';
+
+test('panelState: a run that is counting up shows its picture and, over it, only the count', () => {
+  assert.deepEqual(panelState(RUNNING), {
+    kind: 'running', picture: true, message: 'Optimizing the layout...', action: '', status: `420${NBSP}/${NBSP}1000`,
+  });
+  // The count is held together by no-break spaces: it must not wrap inside.
+  assert.equal(panelState(RUNNING).status.includes(' '), false);
+  assert.equal(panelState({ ...RUNNING, progress: '0 / 150' }).status, `0${NBSP}/${NBSP}150`);
+});
+
+test('panelState: a run that is not counting says what it is doing', () => {
+  // Scoring: the count stands at its end, which would say nothing.
+  const scoring = panelState({ ...RUNNING, phase: 'scoring', statusText: 'Scoring the result...', progress: '1000 / 1000' });
+  assert.equal(scoring.kind, 'running');
+  assert.equal(scoring.status, 'Scoring the result...');
+  // Before the first frame there is no picture: the box says it, with no button.
+  const neighbors = panelState({ ...RUNNING, phase: 'neighbors', statusText: 'Computing neighbors...', progress: '', hasPicture: false });
+  assert.deepEqual(neighbors, { kind: 'running', picture: false, message: 'Computing neighbors...', action: '', status: 'Computing neighbors...' });
+  // Still fetching its data: connected, no phase from the worker yet.
+  const loading = panelState({ ...RUNNING, phase: 'idle', statusText: 'Loading data...', progress: '', hasPicture: false });
+  assert.equal(loading.kind, 'running');
+  assert.equal(loading.message, 'Loading data...');
+  assert.equal(loading.action, '');
+});
+
+test('panelState: finished, paused, waiting for memory, not run, failed, and not possible', () => {
+  assert.deepEqual(panelState({ ...RUNNING, phase: 'done', statusText: 'Done', progress: '1000 / 1000' }),
+    { kind: 'finished', picture: true, message: '', action: '', status: '' });
+  assert.deepEqual(panelState({ ...RUNNING, phase: 'paused', statusText: 'Paused' }),
+    { kind: 'paused', picture: true, message: 'Paused', action: '', status: `Paused 420${NBSP}/${NBSP}1000` });
+  assert.equal(panelState({ ...RUNNING, phase: 'paused', statusText: 'Paused', progress: '' }).status, 'Paused');
+  // Held back for memory: with no picture the box says why in full; over an
+  // earlier run's picture, the short form.
+  assert.deepEqual(panelState({ ...RUNNING, held: true, phase: 'idle', progress: '', hasPicture: false }),
+    { kind: 'waiting', picture: false, message: HELD_TEXT, action: '', status: 'Waiting for memory' });
+  assert.equal(panelState({ ...RUNNING, held: true, phase: 'done' }).picture, true);
+  assert.equal(panelState({ ...RUNNING, held: true, phase: 'done' }).status, 'Waiting for memory');
+  // Never started on this data: a button that runs it here.
+  assert.deepEqual(panelState({ ...RUNNING, connected: false, phase: 'idle', progress: '', hasPicture: false }),
+    { kind: 'notRun', picture: false, message: 'Not run yet.', action: 'Run t-SNE', status: '' });
+  // Failed: no picture even if frames had arrived, and the button opens its tab.
+  assert.deepEqual(panelState({ ...RUNNING, error: 'out of memory', phase: 'error' }),
+    { kind: 'failed', picture: false, message: 'Stopped by an error: out of memory', action: 'Open t-SNE', status: '' });
+  // The data cannot run it: its reason, and nothing to press. This wins over everything else.
+  assert.deepEqual(panelState({ ...RUNNING, unavailable: 'ZIFA needs raw counts.', error: 'x', held: true }),
+    { kind: 'unavailable', picture: false, message: 'ZIFA needs raw counts.', action: '', status: '' });
+});
+
+test('panelState: every phase of every algorithm in the registry gets a kind and something to say', () => {
+  for (const entry of ALGORITHMS) {
+    for (const [phase, statusText] of Object.entries({ ...entry.phases, ...SHARED_PHASES })) {
+      const state = panelState({ ...RUNNING, label: entry.label, phase, statusText, progress: '3 / 9' });
+      const expected = phase === 'done' ? 'finished' : phase === 'paused' ? 'paused' : 'running';
+      assert.equal(state.kind, expected, `${entry.id}, ${phase}`);
+      assert.equal(state.status === '', phase === 'done', `${entry.id}, ${phase}: only a finished run has nothing over its picture`);
+    }
+  }
+});
+
+test('runSummary: where the runs stand, in one sentence', () => {
+  assert.equal(runSummary(['notRun', 'notRun', 'notRun', 'notRun']), '4 not run yet.');
+  assert.equal(runSummary(['running', 'finished', 'running', 'finished']), '2 running, 2 finished.');
+  assert.equal(runSummary(['finished', 'finished', 'finished', 'finished']), '4 finished.');
+  assert.equal(runSummary(['running', 'paused', 'waiting', 'finished', 'failed', 'notRun', 'unavailable']),
+    '1 running, 1 paused, 1 waiting for memory, 1 finished, 1 stopped by an error, 1 not run yet, 1 not possible with this data.');
+  assert.equal(runSummary([]), '');
+  // Every kind panelState can return has words here.
+  for (const kind of ['unavailable', 'failed', 'notRun', 'waiting', 'finished', 'paused', 'running']) {
+    assert.match(runSummary([kind]), /^1 [a-z ]+\.$/, kind);
+  }
+});
+

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { ALGORITHMS, findAlgorithm } from '../src/algorithms.js';
 import {
   datasetShape, scoringK, sliderLimit, limitSettings,
-  MEMORY_BUDGET, memoryBudget, estimateMemory, memoryProblem, largestFit,
+  MEMORY_BUDGET, memoryBudget, estimateMemory, memoryProblem, largestFit, fitsAlongside,
 } from '../src/limits.js';
 import { defaultOptions } from '../testing/workerHarness.js';
 
@@ -161,6 +161,39 @@ test('every run fits at the sizes the page allows: PBMC3k always, 5,000 cells wi
     assert.equal(memoryProblem(entry, LARGE, defaultOptions(entry, LARGE), MEMORY_BUDGET.standard), null, `${entry.id} on 5,000 cells`);
     // 3,000 cells, the cap a low-memory device starts with, fits its budget.
     assert.equal(memoryProblem(entry, { ...LARGE, n: 3000 }, defaultOptions(entry, LARGE), MEMORY_BUDGET.lowMemory), null, `${entry.id} on 3,000 cells, low-memory device`);
+  }
+});
+
+// How many of the four algorithms' runs the Compare tab lets go at once: they
+// are admitted in tab order, each only if it fits beside the ones admitted.
+function admittedAtOnce(shape, budget) {
+  let busy = 0, admitted = 0;
+  for (const entry of ALGORITHMS) {
+    const { bytes } = estimateMemory(entry, shape, defaultOptions(entry, shape));
+    if (!fitsAlongside(bytes, busy, budget)) continue;
+    busy += bytes;
+    admitted += 1;
+  }
+  return admitted;
+}
+
+test('fitsAlongside: a run starts beside others only while they all fit the budget together', () => {
+  assert.equal(fitsAlongside(100 * MB, 0, 600 * MB), true);
+  assert.equal(fitsAlongside(100 * MB, 500 * MB, 600 * MB), true, 'exactly the budget');
+  assert.equal(fitsAlongside(100 * MB, 501 * MB, 600 * MB), false);
+  // With nothing else going it starts, whatever its size: whether a run fits
+  // by itself is memoryProblem's question, asked before this one.
+  assert.equal(fitsAlongside(900 * MB, 0, 600 * MB), true);
+});
+
+test('on the Compare tab: PBMC3k runs all four at once, 5,000 cells take turns, and a low-memory device runs two', () => {
+  // About 16 n^2 bytes a run: 111 MB at 2,638 cells, 400 MB at 5,000.
+  assert.equal(admittedAtOnce(PBMC3K, MEMORY_BUDGET.standard), 4);
+  assert.equal(admittedAtOnce(LARGE, MEMORY_BUDGET.standard), 1);
+  assert.equal(admittedAtOnce(PBMC3K, MEMORY_BUDGET.lowMemory), 2);
+  // Whatever the size, the first always starts, so the queue cannot stand still.
+  for (const n of [30, 1000, 3000, 5000, 6200]) {
+    assert.ok(admittedAtOnce({ ...LARGE, n }, MEMORY_BUDGET.standard) >= 1, `${n} cells`);
   }
 });
 
