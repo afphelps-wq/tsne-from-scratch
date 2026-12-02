@@ -129,9 +129,27 @@
             <label class="color-by-label" for="color-by-select">Color by</label>
             <select class="color-by-select" id="color-by-select"></select>
           </div>
-          <ul class="legend-list"><!-- built by main.js from the dataset's active label column --></ul>
+          <!-- The list, or the scale that takes its place while the plot is colored by
+               neighbor preservation. Both lie in the same place (.legend-swap) and the one
+               not in use is only made invisible (.is-swapped-out), so the panel is as tall
+               with either: the page does not move when a run's scores arrive. -->
+          <div class="legend-swap">
+            <ul class="legend-list"><!-- built by main.js from the dataset's active label column --></ul>
+            <p class="preservation-legend is-swapped-out"><span>0 of <span class="scoring-k">10</span> kept</span><span class="ramp-legend-bar"></span><span>all <span class="scoring-k">10</span> kept</span></p>
+          </div>
           <!-- What a ring means, shown only while some cells are drawn as rings. -->
           <p class="legend-ring is-hidden"><span class="legend-swatch legend-swatch-ring"></span><span class="legend-ring-text"></span></p>
+          <!-- The same question as the Compare tab's checkbox, with one answer for both
+               (main.js keeps the two in step). It applies to a finished, scored run:
+               until then the cells keep their colors, and .legend-wait says why in the
+               place of the hint. -->
+          <div class="toggle legend-toggle">
+            <label class="toggle-label"><input class="toggle-input plot-color-toggle" type="checkbox" aria-describedby="plot-color-hint">Color by neighbor preservation</label>
+            <div class="legend-swap">
+              <p class="toggle-hint plot-color-hint" id="plot-color-hint">How many of a cell's <span class="scoring-k">10</span> nearest neighbors in the data are still among its <span class="scoring-k">10</span> nearest in this picture.</p>
+              <p class="toggle-hint legend-wait is-swapped-out" role="status"></p>
+            </div>
+          </div>
           <!-- Everything that was done to uploaded data on its way in. Hidden for the built-in data. -->
           <details class="dataset-notes is-hidden">
             <summary class="dataset-notes-summary">About this dataset</summary>
@@ -142,8 +160,9 @@
 
       <!-- The Compare tab's view, shown in place of the grid above. src/compare.js fills it. -->
       <div class="compare-view is-hidden">
-        <!-- Every "10" in here is the scores' neighborhood size, in a .scoring-k span:
-             main.js sets them all from the dataset (fewer only for data of under 22 cells). -->
+        <!-- Every "10" in here (and in the legend panel above) is the scores' neighborhood
+             size, in a .scoring-k span: main.js sets them all from the dataset (fewer only
+             for data of under 22 cells). -->
         <div class="toggle">
           <label class="toggle-label"><input class="toggle-input compare-color-toggle" type="checkbox" aria-describedby="compare-color-hint">Color by neighbor preservation</label>
           <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its <span class="scoring-k">10</span> nearest neighbors in the data are still among its <span class="scoring-k">10</span> nearest in that picture.</p>
@@ -244,8 +263,8 @@
       </div>
       <div class="card stat-tile">
         <p class="stat-label">Tests passing</p>
-        <p class="stat-value">431</p>
-        <p class="stat-caption">Unit tests, plus 11 in a real browser.</p>
+        <p class="stat-value">438</p>
+        <p class="stat-caption">Unit tests, plus 12 in a real browser.</p>
       </div>
     </div>
     <p class="step-prose section-prose"></p>

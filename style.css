@@ -625,6 +625,7 @@ html { scroll-behavior: smooth; }               /* a link to a section glides th
 .metrics-table,
 .metrics-caption,
 .ramp-legend,
+.preservation-legend,
 .field-label,
 .field-option,
 .role-label,
@@ -1619,6 +1620,51 @@ a {
   font-size: var(--font-size-small);
 }
 
+
+/* The same scale in the legend panel of the one-plot layout, which can be
+   as narrow as 205px: the bar across the panel, its two ends named under it. */
+.preservation-legend {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    "bar bar"
+    "low high";
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.preservation-legend > :first-child { grid-area: low; }
+.preservation-legend > :last-child { grid-area: high; }
+
+.preservation-legend .ramp-legend-bar {
+  grid-area: bar;
+  width: auto;
+}
+
+/* Two things that take turns in one place: both are laid in the same grid
+   cell, and the one not in use is invisible, not removed. The cell is then
+   always as tall as the taller of the two, so swapping them moves nothing. */
+.legend-swap {
+  display: grid;
+  grid-template-areas: "both";
+}
+
+.legend-swap > * {
+  grid-area: both;
+  align-self: start;
+}
+
+.is-swapped-out { visibility: hidden; }
+
+/* "Color by neighbor preservation" in the legend panel, under the legend. */
+.legend-toggle {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: var(--border);
+}
+
+.legend-wait { color: var(--color-text); }   /* the one line that says why nothing changed yet */
 
 /* ==========================================================================
    "Color by" and "About this dataset", in the legend panel. Both are shown

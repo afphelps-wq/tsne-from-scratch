@@ -31,6 +31,7 @@
 // and the legend bar (a CSS gradient of the same property) cannot disagree.
 
 import { createRenderer } from './renderer.js';
+import { keptText } from './coloring.js';
 
 const BLANK = '–';      // a table cell with nothing to show yet
 
@@ -122,7 +123,7 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
     const result = panel.shown;
     if (index !== null && colorToggle.checked && result && result.preservation) {
       const { values, k } = result.preservation;
-      detail = `${Math.round(values[index] * k)} of ${k} neighbors kept in ${panel.label}`;
+      detail = `${keptText(values[index], k)} in ${panel.label}`;
     }
     onHover(index, clientX, clientY, detail);
   }
@@ -224,9 +225,12 @@ export function preservationColors(values, stops) {
   return rgb;
 }
 
-// The preservation scale, from the CSS custom property --preservation-ramp:
-// a comma-separated list of #rrggbb colors, lowest value first.
-function readRamp(node) {
+// readRamp(node)
+// What it is for: the preservation scale, from the CSS custom property
+//   --preservation-ramp as `node` sees it: a comma-separated list of #rrggbb
+//   colors, lowest value first. (main.js reads it too, for the one plot.)
+// Output: the stops as [r, g, b] lists, each 0..1. Throws if there are fewer than two.
+export function readRamp(node) {
   const text = getComputedStyle(node).getPropertyValue('--preservation-ramp');
   const stops = text.split(',').map((part) => part.trim()).filter(Boolean).map(parseHexColor);
   if (stops.length < 2) throw new Error('style.css: --preservation-ramp must list at least two colors.');

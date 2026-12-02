@@ -11,6 +11,14 @@
 // active label column. setDataset() swaps it for another one: every tab is
 // then reset and is sent the new data the next time it is opened.
 //
+// The other way to color the cells: "Color by neighbor preservation", a
+// checkbox in the legend panel (and the same one on the Compare tab; the
+// two are kept in step). Each worker scores its finished picture and posts,
+// per cell, the share of its nearest neighbors the picture kept. With the
+// box ticked, a tab whose current run has been scored shows those numbers
+// on a color scale, with the scale as its legend; a tab whose run is still
+// going keeps the label colors until its scores arrive (showColoring).
+//
 // How the tabs share the page
 //   - One WebGL renderer and one canvas. Each tab keeps its last frame, its
 //     camera (pan and zoom), its readouts and its controls; showing a tab
@@ -54,7 +62,8 @@ import {
   labelColors, setActiveLabel as chooseLabel, activeColumn, cellText, describeDataset,
 } from './dataset.js';
 import { datasetShape, sliderLimit, limitSettings, scoringK, memoryBudget, memoryProblem } from './limits.js';
-import { createCompare } from './compare.js';
+import { createCompare, preservationColors, readRamp } from './compare.js';
+import { coloringOf, keptText, preservationTitle } from './coloring.js';
 
 /**********************************************
  *                 Settings                   *
@@ -124,6 +133,10 @@ const dom = {
   colorBySelect: document.querySelector('.color-by-select'),
   datasetNotes: document.querySelector('.dataset-notes'),
   datasetNotesList: document.querySelector('.dataset-notes-list'),
+  preservationLegend: document.querySelector('.preservation-legend'),   // the color scale, in place of the list
+  plotColorToggle: document.querySelector('.plot-color-toggle'),        // "Color by neighbor preservation"
+  plotColorHint: document.querySelector('.plot-color-hint'),            // what ticking it shows
+  legendWait: document.querySelector('.legend-wait'),                   // in the hint's place: why ticking it has changed nothing yet
   legendRing: document.querySelector('.legend-ring'),
   legendRingText: document.querySelector('.legend-ring-text'),
   tooltip: document.querySelector('.tooltip'),
@@ -162,6 +175,9 @@ const dom = {
 let renderer = null;
 let currentDataset = null;    // the Dataset (src/dataset.js) every tab works on; null until PBMC3k has loaded
 let cellColors = null;        // Float32Array(3N): r, g, b of every cell, from the dataset's active label column
+let byPreservation = false;   // is "Color by neighbor preservation" ticked? One answer for the plot and the Compare tab
+let ramp = null;              // the preservation color scale as [r, g, b] stops, read from style.css on first use
+let labelTitle = dom.legendTitle.textContent;     // the legend's heading while the cells show their labels
 let active = null;            // the algorithm tab on screen, or null while the Compare tab is
 const tabs = new Map();       // algorithm id -> that tab's state, in registry order
 const tabButtons = [];        // every button of the tab bar, left to right (the algorithms', then Compare's)
@@ -189,7 +205,7 @@ function newTab(config) {
     note: null,               // a line the worker has to say about this run (status messages' `note`), or null
     error: null,              // text for the error banner, or null
     positions: null,          // the last frame: Float32Array(2N)
-    colors: null,             // Float32Array(3N), or null for the shared cell-type colors
+    colors: null,             // Float32Array(3N): the current run's neighbor-preservation colors, made when first shown; null for the shared label colors
     styles: null,             // Uint8Array(N) of renderer STYLE values from the worker, or null: every cell a dot
     view: null,               // the camera when the tab was last on screen (renderer.getView())
     chart: null,              // its line chart (src/klChart.js), if the entry has one
@@ -219,7 +235,7 @@ init().catch(showPageError);
 async function init() {
   if (ALGORITHMS.length === 0) throw new Error('src/algorithms.js lists no algorithms.');
   renderer = createRenderer(dom.canvas);            // throws if WebGL is unavailable
-  renderer.enableInteraction({ onHover: showTooltip });
+  renderer.enableInteraction({ onHover: hoverPlot });
   window.addEventListener('resize', () => { renderer.resize(); resizeChart(); });
   new ResizeObserver(() => renderer.resize()).observe(dom.canvas);   // layout changes without a window resize
   new ResizeObserver(resizeChart).observe(dom.chart);
@@ -237,6 +253,11 @@ async function init() {
     onRun: (id) => { location.hash = id; },         // "Run" in a panel opens that algorithm's tab
     onHover: showTooltip,
   });
+  // "Color by neighbor preservation": the legend panel's checkbox and the
+  // Compare tab's are one setting. (compare.js listens to its own checkbox
+  // as well, to redraw its panels.)
+  dom.plotColorToggle.addEventListener('change', () => setColorMode(dom.plotColorToggle.checked));
+  dom.compareColorToggle.addEventListener('change', () => setColorMode(dom.compareColorToggle.checked));
   dom.restartButton.addEventListener('click', () => restart(active));
   dom.pauseButton.addEventListener('click', () => {
     active.worker.postMessage({ type: active.phase === 'paused' ? 'resume' : 'pause' });
@@ -595,9 +616,57 @@ function showLabels() {
   if (comparing) {
     refreshCompare();
   } else if (active) {
-    renderer.setColors(active.colors || cellColors);
+    showColoring(active);
     renderer.draw();
   }
+}
+
+// "Color by neighbor preservation" was ticked or unticked, on a tab or on
+// the Compare tab: both checkboxes show it, and the plot follows. (The
+// Compare tab redraws itself: compare.js listens to its checkbox.)
+function setColorMode(on) {
+  byPreservation = on;
+  dom.plotColorToggle.checked = on;
+  dom.compareColorToggle.checked = on;
+  if (active) {
+    showColoring(active);
+    renderer.draw();
+  }
+}
+
+// showColoring(tab)
+// What it is for: everything on the page that depends on how the cells of
+//   the tab on screen are colored: the plot's colors, which legend is shown
+//   (the label column's list, or the preservation scale with the run's
+//   mean), the line that says why a ticked box has changed nothing yet, and
+//   the plot's name for screen readers. (The hint under the plot stays as it
+//   is: a longer one would wrap onto another line and move the page.)
+// When it runs: whenever any of what it reads changes: the tab on screen
+//   (show), the checkbox (setColorMode), the label column (showLabels), the
+//   tab's scores (a 'preservation' message; a new run, which has none) and
+//   its phase (setPhase).
+// Cost:   O(N) the first time a run's scores are shown (their colors are
+//         then kept in tab.colors), and for the upload of N colors to the
+//         renderer every time.
+function showColoring(tab) {
+  const { byPreservation: shown, note } = coloringOf({ wanted: byPreservation, preservation: tab.lastPreservation, phase: tab.phase });
+  if (!shown) {
+    tab.colors = null;
+  } else if (!tab.colors) {
+    if (!ramp) ramp = readRamp(dom.layout);
+    tab.colors = preservationColors(tab.lastPreservation.values, ramp);
+  }
+  if (cellColors) renderer.setColors(tab.colors || cellColors);
+
+  dom.legendTitle.textContent = shown ? preservationTitle(tab.lastPreservation.mean) : labelTitle;
+  // Swapped, not hidden: each pair shares one place (.legend-swap in
+  // index.html), so the panel keeps its height and the page stays still.
+  dom.legendList.classList.toggle('is-swapped-out', shown);
+  dom.preservationLegend.classList.toggle('is-swapped-out', !shown);
+  dom.legendWait.textContent = note;
+  dom.plotColorHint.classList.toggle('is-swapped-out', note !== '');
+  dom.legendWait.classList.toggle('is-swapped-out', note === '');
+  dom.canvas.setAttribute('aria-label', plotLabel(tab));
 }
 
 // Color the cells by another label column of the current dataset (-1: by
@@ -703,7 +772,7 @@ function start(tab) {
   tab.elapsedMs = 0;                  // the runtime clock of this run starts now
   tab.clockStart = performance.now();
   tab.lastMetrics = null;
-  tab.lastPreservation = null;
+  tab.lastPreservation = null;        // a new run has no scores: showColoring (below) puts the label colors back
   tab.note = null;                    // notes are about one run
   tab.error = null;
   showStatus(tab);
@@ -714,6 +783,7 @@ function start(tab) {
   tab.styles = null;                  // a new run: every cell a plain dot again
   renderer.setStyles(null);
   showLegendRing(tab);
+  showColoring(tab);
   renderer.setAutoFit(true);          // a new run: follow the data until the user takes over
   tab.worker.postMessage({ type: 'start', runId: tab.runId, ...tab.options });
 }
@@ -767,8 +837,16 @@ function onWorkerMessage(tab, message) {
       setReadouts(tab, 'metrics', message);
       break;
     case 'preservation':
-      // Per-cell neighbor preservation (src/metrics.js): kept for the Compare tab.
+      // Per-cell neighbor preservation (src/metrics.js): its mean goes in a
+      // readout, and the values are kept to color the cells by, here and on
+      // the Compare tab.
       tab.lastPreservation = { values: message.values, mean: message.mean, k: message.k };
+      tab.colors = null;                            // colors made from an earlier run's scores, if any
+      setReadouts(tab, 'preservation', message);
+      if (tab === active) {
+        showColoring(tab);
+        renderer.draw();
+      }
       break;
     case 'error':
       fail(tab, new Error(message.message));
@@ -991,7 +1069,7 @@ function buildReadouts(tab) {
 }
 
 // Show the fields of one worker message in the readouts that ask for them.
-// `from` is the message type: 'frame' or 'metrics'.
+// `from` is the message type: 'frame', 'metrics' or 'preservation'.
 function setReadouts(tab, from, message) {
   for (const config of tab.config.readouts) {
     if (config.from !== from) continue;
@@ -1047,7 +1125,6 @@ function resizeChart() {
 function show(tab) {
   selectTabButton(tab.button);
   dom.intro.textContent = introFor(tab);
-  dom.canvas.setAttribute('aria-label', plotLabel(tab));
 
   dom.readouts.replaceChildren(...tab.readoutRows);
   dom.sliderList.replaceChildren(...tab.sliderRows);
@@ -1057,8 +1134,9 @@ function show(tab) {
   showError(tab);
   showChart(tab);
 
-  // The shared plot: this tab's colors, styles, last positions and camera.
-  if (cellColors) renderer.setColors(tab.colors || cellColors);
+  // The shared plot: this tab's colors (and the legend that explains them),
+  // styles, last positions and camera.
+  showColoring(tab);
   renderer.setStyles(tab.styles);
   showLegendRing(tab);
   renderer.setPositions(tab.positions || NO_POINTS);
@@ -1077,7 +1155,10 @@ function setPhase(tab, next) {
   if (next === 'paused' || next === 'stopped' || next === 'done') stopClock(tab);
   else if (tab.clockStart === null) tab.clockStart = performance.now();   // computing again after a pause
   if (next === 'done') captureResult(tab);
-  if (tab === active) showStatus(tab);
+  if (tab === active) {
+    showStatus(tab);
+    if (byPreservation) showColoring(tab);          // its waiting line depends on the phase
+  }
 }
 
 function stopClock(tab) {
@@ -1131,7 +1212,13 @@ function plotLabel(tab) {
   const column = currentDataset ? activeColumn(currentDataset) : null;
   let by = 'colored by cell type';                   // the built-in data, and before any data has arrived
   if (currentDataset && currentDataset.source !== 'builtin') by = column ? `colored by ${column.name}` : 'all in one color';
+  if (showsPreservation(tab)) by = 'colored by neighbor preservation';
   return `Animated ${tab.config.label} plot of the cells, ${by}`;
+}
+
+// Is the plot of this tab colored by neighbor preservation right now?
+function showsPreservation(tab) {
+  return coloringOf({ wanted: byPreservation, preservation: tab.lastPreservation, phase: tab.phase }).byPreservation;
 }
 
 // The categories of the active label column and their colors, in the legend
@@ -1140,6 +1227,7 @@ function plotLabel(tab) {
 function buildLegend(ds) {
   const column = activeColumn(ds);
   const title = column ? column.name : 'No labels';
+  labelTitle = title;                                // showColoring puts another heading in its place while the plot shows neighbor preservation
   dom.legendTitle.textContent = title;               // the heading of the one-plot legend
   dom.compareLegendList.setAttribute('aria-label', title);   // the Compare tab's legend has no heading: it is named this way
   for (const list of [dom.legendList, dom.compareLegendList]) {
@@ -1160,9 +1248,21 @@ function showLegendRing(tab) {
   dom.legendRingText.textContent = hasRings ? tab.config.ringLabel : '';
 }
 
+// The mouse is over a cell of the one plot (or over none). While the plot
+// is colored by neighbor preservation the tooltip also says how many of its
+// neighbors that cell kept.
+function hoverPlot(index, clientX, clientY) {
+  let detail = '';
+  if (index !== null && active && showsPreservation(active)) {
+    const { values, k } = active.lastPreservation;
+    if (index < values.length) detail = keptText(values[index], k);
+  }
+  showTooltip(index, clientX, clientY, detail);
+}
+
 // Called by a renderer at most once per frame: the point under the mouse (or
 // null) and where the mouse is. `detail` is an optional second fact about the
-// cell (the Compare tab adds one).
+// cell (how many neighbors it kept, while that is what the colors show).
 function showTooltip(index, clientX, clientY, detail = '') {
   if (index === null || !currentDataset || index >= currentDataset.n) {
     dom.tooltip.classList.add('is-hidden');
