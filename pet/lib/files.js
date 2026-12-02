@@ -52,19 +52,19 @@ export function assess(newName, folder) {
     const files = Object.values(parts).filter(Boolean);
     const missing = Object.keys(parts).filter((k) => !parts[k]);
     if (missing.length === 0) {
-      return { kind: '10x', ready: true, files, note: `A full 10x folder landed in Downloads (${files.join(', ')}). Drop all three into the visualizer's upload box.` };
+      return { kind: '10x', ready: true, files, note: `a full 10x set just landed (${files.join(', ')}). drop all three in the upload box and let's see some clusters.` };
     }
-    return { kind: '10x', ready: false, files, note: `Part of a 10x folder arrived (${files.join(', ')}). Still waiting for ${missing.map((m) => (m === 'mtx' ? 'matrix.mtx' : m === 'features' ? 'features.tsv' : 'barcodes.tsv')).join(' and ')}.` };
+    return { kind: '10x', ready: false, files, note: `half a 10x folder showed up (${files.join(', ')}). still waiting on ${missing.map((m) => (m === 'mtx' ? 'matrix.mtx' : m === 'features' ? 'features.tsv' : 'barcodes.tsv')).join(' and ')}. no rush.` };
   }
   if (kind === 'table') {
-    if (size > MAX_TABLE_BYTES) return { kind, ready: false, files: [newName], note: `${newName} is over the visualizer's 2 GB limit for one table.` };
-    return { kind, ready: true, files: [newName], note: `${newName} looks like a table the visualizer can take. If it is counts or PCs per cell, drop it into the upload box.` };
+    if (size > MAX_TABLE_BYTES) return { kind, ready: false, files: [newName], note: `${newName} is over 2 GB. the visualizer has limits. so do i.` };
+    return { kind, ready: true, files: [newName], note: `${newName} looks like a table the visualizer would eat. if it's counts or PCs per cell, drop it in the upload box.` };
   }
   if (kind === 'h5ad') {
-    return { kind, ready: false, files: [newName], note: `${newName} is an AnnData file. The visualizer reads 10x folders and CSV/TSV tables, so export it first, for example with scanpy: adata.to_df().to_csv(...), or write X, obs_names and var_names as a 10x folder.` };
+    return { kind, ready: false, files: [newName], note: `${newName} is AnnData, which the visualizer doesn't speak. export it first: adata.to_df().to_csv(...) in scanpy, or write X, obs_names and var_names out as a 10x folder.` };
   }
   if (kind === 'archive') {
-    return { kind, ready: false, files: [newName], note: `${newName} is an archive. If it holds a 10x folder (GEO's _RAW.tar usually does), unpack it and drop matrix, barcodes and features in together.` };
+    return { kind, ready: false, files: [newName], note: `${newName} is an archive. if it's a GEO _RAW.tar, there's probably a 10x folder in there. unpack it and drop matrix, barcodes and features in together.` };
   }
   return null;
 }

@@ -29,6 +29,7 @@ import { askPrompt, pagePrompt, runPrompt } from './lib/prompts.js';
 import { createBudget } from './lib/budget.js';
 import { createClaude } from './lib/claude.js';
 import { createKeystore } from './lib/keystore.js';
+import { VOICE, KEY_WINDOW, pick } from './lib/voice.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WINDOW_HEIGHT = 320;   // room for the elephant and a bubble with two rows of buttons
@@ -70,7 +71,7 @@ app.whenReady().then(() => {
     allowedOrigins: config.allowedOrigins,
     onConnect: () => {
       state.siteConnected = true;
-      say({ say: 'I can see the visualizer now. Click me any time for a hint.', mood: 'happy' });
+      say({ say: pick(VOICE.connected), mood: 'happy' });
       refreshTray();
     },
     onDisconnect: () => { state.siteConnected = false; refreshTray(); },
@@ -79,7 +80,7 @@ app.whenReady().then(() => {
   setInterval(pollChrome, config.chromePollMs);
   watchFolder(path.join(os.homedir(), config.downloadsFolder), onDownload);
 
-  if (!claude) setTimeout(() => say({ say: 'I need a Claude API key to give hints. Click the elephant in the menu bar, then "Set API key".', mood: 'curious' }), 1500);
+  if (!claude) setTimeout(() => say({ say: pick(VOICE.noKey), mood: 'curious' }), 1500);
 });
 
 app.on('window-all-closed', (event) => event.preventDefault());   // the tray keeps the pet alive
@@ -150,7 +151,7 @@ function refreshTray() {
     { type: 'separator' },
     { label: 'Give me a hint', click: () => askNow() },
     { label: 'Open visualizer', click: () => shell.openExternal(config.siteUrl) },
-    { label: paused ? 'Resume watching' : 'Pause watching', click: () => { paused = !paused; refreshTray(); say({ say: paused ? 'Paused. I will not look at Chrome or Downloads.' : 'Watching again.', mood: 'curious' }); } },
+    { label: paused ? 'Resume watching' : 'Pause watching', click: () => { paused = !paused; refreshTray(); say({ say: pick(paused ? VOICE.paused : VOICE.resumed), mood: 'curious' }); } },
     { type: 'separator' },
     { label: 'Set API key…', click: openKeyWindow },
     { label: 'Open settings file', click: () => shell.openPath(tray.configFile) },
@@ -190,7 +191,7 @@ ipcMain.on('pet:action', (_event, action) => {
 
 ipcMain.handle('key:set', (_event, key) => {
   if (typeof key !== 'string' || !/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key.trim())) {
-    return { ok: false, message: 'That does not look like an Anthropic API key (it starts with sk-ant-).' };
+    return { ok: false, message: KEY_WINDOW.notAKey };
   }
   try {
     keystore.set(key);
@@ -199,12 +200,12 @@ ipcMain.handle('key:set', (_event, key) => {
   }
   connectClaude();
   refreshTray();
-  say({ say: 'Got the key. Click me for a hint whenever you like.', mood: 'happy' });
-  setTimeout(() => keyWindow?.close(), 600);
-  return { ok: true };
+  say({ say: pick(VOICE.keySaved), mood: 'happy' });
+  setTimeout(() => keyWindow?.close(), 1200);
+  return { ok: true, message: KEY_WINDOW.saved };
 });
 
-ipcMain.handle('key:clear', () => { keystore.clear(); connectClaude(); refreshTray(); return { ok: true }; });
+ipcMain.handle('key:clear', () => { keystore.clear(); connectClaude(); refreshTray(); return { ok: true, message: KEY_WINDOW.forgotten }; });
 
 
 /**********************************************
@@ -219,7 +220,7 @@ async function onStats(snapshot, reason) {
     if (key !== state.lastDatasetKey) {
       const first = state.lastDatasetKey === null;
       state.lastDatasetKey = key;
-      if (!first || ds.source !== 'builtin') say({ say: `New data: ${ds.name}, ${ds.n.toLocaleString('en-US')} cells. I'll watch the runs.`, mood: 'curious' });
+      if (!first || ds.source !== 'builtin') say({ say: VOICE.newData(ds.name, ds.n.toLocaleString('en-US')), mood: 'curious' });
     }
   }
   const t = snapshot.tab;
@@ -238,8 +239,8 @@ async function askNow() {
   const page = state.tab && isScienceUrl(state.tab.url, config.scienceHosts) ? state.tab : null;
   const answer = await claude.ask(askPrompt(state.stats, page), { urgent: true });
   refreshTray();
-  if (answer) say({ ...answer, say: answer.worth_saying ? answer.say : 'Nothing worth pointing out right now.', actions: datasetActions(answer) });
-  else say({ say: budget.used() >= config.dailyCallCap ? 'I have used up today\'s Claude calls.' : 'I could not reach Claude just now.', mood: 'concerned' });
+  if (answer) say({ ...answer, say: answer.worth_saying ? answer.say : pick(VOICE.nothingToSay), actions: datasetActions(answer) });
+  else say({ say: budget.used() >= config.dailyCallCap ? VOICE.capHit(config.dailyCallCap) : pick(VOICE.offline), mood: 'concerned' });
 }
 
 async function pollChrome() {

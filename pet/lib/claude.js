@@ -3,6 +3,7 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import { ANSWER_SCHEMA, SYSTEM } from './prompts.js';
+import { VOICE, pick } from './voice.js';
 
 export function createClaude({ apiKey, model, effort, budget, log = console }) {
   const client = new Anthropic({ apiKey });
@@ -25,7 +26,7 @@ export function createClaude({ apiKey, model, effort, budget, log = console }) {
       return JSON.parse(text);
     } catch (error) {
       if (error instanceof Anthropic.AuthenticationError) {
-        return { worth_saying: true, say: 'My API key was refused. Set a new one from the menu bar elephant.', mood: 'concerned', dataset: null };
+        return { worth_saying: true, say: pick(VOICE.badKey), mood: 'concerned', dataset: null };
       }
       if (error instanceof Anthropic.RateLimitError) {
         log.warn('Claude rate limit; staying quiet this time.');

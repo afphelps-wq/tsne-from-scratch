@@ -160,3 +160,23 @@ test('the answer schema is strict, as structured outputs require', () => {
   assert.equal(ANSWER_SCHEMA.additionalProperties, false);
   assert.deepEqual([...ANSWER_SCHEMA.required].sort(), Object.keys(ANSWER_SCHEMA.properties).sort());
 });
+
+import { VOICE, KEY_WINDOW, pick } from '../lib/voice.js';
+
+test('every canned line is short, filled in, and calm', () => {
+  const lines = [];
+  for (const value of Object.values(VOICE)) {
+    if (Array.isArray(value)) lines.push(...value);
+  }
+  for (let i = 0; i < 20; i++) lines.push(VOICE.newData('PBMC3k', '2,638'), VOICE.capHit(150));
+  lines.push(...Object.values(KEY_WINDOW));
+  for (const line of lines) {
+    assert.equal(typeof line, 'string');
+    assert.ok(line.length > 0 && line.length <= 200, `too long: ${line}`);
+    assert.ok(!line.includes('!'), `nonchalant elephants do not use exclamation marks: ${line}`);
+    assert.ok(!line.includes('undefined'), line);
+  }
+  assert.ok(VOICE.newData('PBMC3k', '2,638').includes('PBMC3k'));
+  assert.ok(VOICE.capHit(150).includes('150'));
+  assert.equal(pick(['a', 'b', 'c'], () => 0.99), 'c');
+});
