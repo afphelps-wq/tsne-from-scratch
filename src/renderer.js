@@ -11,6 +11,7 @@
 //       onHover(index | null, clientX, clientY) is called at most once per frame
 //   renderer.setAutoFit(bool);    // true while t-SNE runs; the user's first pan or zoom sets it false
 //   renderer.getView();           // { centerX, centerY, pixelsPerUnit, autoFit } (a copy, read-only)
+//   renderer.setView(view);       // put the camera back where an earlier getView() found it
 //
 // "The view" is three numbers: the data coordinates shown at the middle of
 // the canvas (centerX, centerY) and how many CSS pixels one data unit covers
@@ -189,6 +190,16 @@ export function createRenderer(canvas) {
     return { ...view, autoFit };
   }
 
+  // The other half of getView(): put the camera where a saved view says. The
+  // page keeps one view per tab, so each tab comes back with its own pan and
+  // zoom. autoFit comes back too: a tab that was following its data goes on
+  // following it. Does not repaint; call draw() when everything is set.
+  function setView(saved) {
+    view = { centerX: saved.centerX, centerY: saved.centerY, pixelsPerUnit: saved.pixelsPerUnit };
+    if (saved.autoFit !== undefined) setAutoFit(saved.autoFit);
+    if (mouse) queueHover();    // a different point may be under the mouse now
+  }
+
   // Every pan and zoom the user makes goes through here.
   function userMovedView(nextView) {
     view = nextView;
@@ -312,7 +323,7 @@ export function createRenderer(canvas) {
   }
 
   resize();
-  return { setColors, setPositions, draw, fitToData, resize, enableInteraction, setAutoFit, getView };
+  return { setColors, setPositions, draw, fitToData, resize, enableInteraction, setAutoFit, getView, setView };
 }
 
 

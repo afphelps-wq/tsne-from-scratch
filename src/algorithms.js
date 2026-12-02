@@ -1,0 +1,130 @@
+// The registry: one entry per tab, declared as data. src/main.js builds the
+// tab bar, the controls, the status panel and the 'start' message from these
+// entries and knows nothing about any particular algorithm.
+//
+// To add an algorithm: write its worker (same message protocol as
+// src/worker.js, described at the top of that file) and add one entry here.
+//
+// Fields of an entry
+//   id        the URL hash of the tab (index.html#t-sne) and the key of its
+//             state in main.js. Lower-case letters, digits and hyphens only.
+//   label     the text on the tab.
+//   worker    path of the worker script, relative to index.html. It is loaded
+//             as a module worker the first time the tab is opened.
+//   needs     the data sets the worker is sent, by their names in src/data.js.
+//             They are downloaded the first time the tab is opened, not before.
+//             'pca50' arrives in the worker's 'data' message as { n, d, values };
+//             any other name arrives as a property of that name.
+//   intro     one plain-language sentence or two, shown above the plot.
+//   sliders   one line per slider. `id` is also the name of the option sent to
+//             the worker. A slider marked `auto: true` gets an "Auto" checkbox;
+//             while it is ticked the option is left out, so the algorithm picks
+//             the value itself. `hints` (optional) is the line of text under
+//             the slider, chosen by its value: the last entry whose `from` the
+//             value has reached.
+//   choices   (optional) one entry per either/or choice, drawn as a row of
+//             buttons with one pressed in. `id` is the option's name; `default`
+//             is the value of the option that starts selected.
+//   settings  fixed options sent with every 'start', before the sliders' and
+//             choices' values (so a control of the same name would win).
+//   phases    the text shown for each phase the worker reports while a run is
+//             going, in the order they happen. The pause button is enabled
+//             during these. The phases every worker shares ('paused', 'done',
+//             'stopped') are in SHARED_PHASES below.
+//   readouts  the numbers in the status panel, left to right. Each one shows
+//             a field of a worker message:
+//               from    'frame' or 'metrics': which message type carries it
+//               field   the property of that message to show
+//               digits  decimal places (leave out for a whole number)
+//               outOf   (optional) the name of a setting or option; the
+//                       readout then reads "12 / 1000"
+//               withK   (optional) true to append " (k = 10)" from the
+//                       message's k
+//             A message whose field is null or missing leaves the readout
+//             as it is.
+//   chart     (optional) a line chart of one 'frame' field against iteration,
+//             drawn under the readouts by src/klChart.js:
+//               field     the frame property to plot
+//               every     the worker computes a new value every this many
+//                         iterations, and repeats the last one in between, so
+//                         only these frames (and the last) add a point
+//               length    the name of the setting that is the right end of
+//                         the X axis
+//               marker    optional { iter, label }: a dashed vertical line
+//               label     text read by screen readers for the chart
+
+// The text for the phases every worker can report, whatever the algorithm.
+export const SHARED_PHASES = {
+  paused: 'Paused',
+  done: 'Done',
+  stopped: 'Stopped',
+};
+
+export const ALGORITHMS = [
+  {
+    id: 't-sne',
+    label: 't-SNE',
+    worker: 'src/worker.js',
+    needs: ['pca50'],
+    intro: 'Each dot is one blood cell, described by 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.',
+    sliders: [
+      { id: 'perplexity', label: 'Perplexity', min: 5, max: 50, step: 1, default: 30 },
+      { id: 'learningRate', label: 'Learning rate', min: 10, max: 500, step: 5, default: 55, auto: true },
+      {
+        id: 'lateExaggeration', label: 'Cluster tightness (exaggeration)', min: 1, max: 30, step: 0.5, default: 1,
+        // The texts name three values worth knowing: 1, 4 and 30. Only 1
+        // itself is standard t-SNE, so the second text takes over at the next
+        // step up, and the third from 11, which is where a value becomes
+        // nearer to 30 than to 4 (as a ratio). With this slider above 1, the
+        // KL readout and chart go up after iteration 250. That is expected:
+        // see lateStepOptions in worker.js.
+        hints: [
+          { from: 1, text: '1 = standard t-SNE' },
+          { from: 1.5, text: 'about 4 = UMAP-like' },
+          { from: 11, text: '30+ = very tight clusters' },
+        ],
+      },
+    ],
+    choices: [
+      {
+        id: 'init',
+        label: 'Start from',
+        default: 'random',
+        options: [
+          { value: 'random', label: 'Random' },
+          { value: 'pca', label: 'PCA' },
+        ],
+      },
+    ],
+    settings: { iterations: 1000, seed: 42 },
+    phases: {
+      neighbors: 'Computing neighbors...',
+      initial: 'Starting layout (PCA)',
+      optimizing: 'Optimizing the layout...',
+      scoring: 'Scoring the result...',
+    },
+    readouts: [
+      { id: 'iteration', label: 'Iteration', from: 'frame', field: 'iter', outOf: 'iterations' },
+      { id: 'kl', label: 'KL divergence', from: 'frame', field: 'kl', digits: 3 },
+      { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
+    ],
+    chart: {
+      field: 'kl',
+      every: 25,                  // KL_EVERY in worker.js: must match
+      length: 'iterations',
+      // The iteration at which step() in tsne.js drops exaggeration from 12
+      // to 1. It is step()'s exaggerationIters default, so it must match tsne.js.
+      marker: { iter: 250, label: 'early exaggeration ends' },
+      label: 'Line chart of KL divergence at each iteration of the current run',
+    },
+  },
+];
+
+// findAlgorithm(id)
+// What it is for: looks up a tab's registry entry by the id in the URL hash.
+// Input:  id = a string such as 't-sne'.
+// Output: the entry, or undefined if there is no tab of that name.
+// Cost:   O(number of tabs).
+export function findAlgorithm(id) {
+  return ALGORITHMS.find((entry) => entry.id === id);
+}

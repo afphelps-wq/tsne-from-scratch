@@ -10,41 +10,47 @@
   <main class="page">
     <header>
       <h1 class="page-title">t-SNE from scratch</h1>
-      <p class="page-intro">Each dot is one blood cell, described by 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.</p>
+      <!-- One tab per algorithm, built by main.js from src/algorithms.js. -->
+      <nav class="tab-bar" role="tablist" aria-label="Algorithm"></nav>
     </header>
 
-    <p class="error-banner is-hidden" role="alert"></p>
+    <!-- Everything in here belongs to the selected tab. main.js fills it from
+         that tab's entry in src/algorithms.js and from the tab's own state. -->
+    <div class="tab-panel" id="tab-panel" role="tabpanel">
+      <!-- The first tab's intro, so the page does not jump when main.js starts.
+           main.js replaces it with the selected tab's (test/algorithms.test.js
+           checks that this text and the registry's stay the same). -->
+      <p class="page-intro">Each dot is one blood cell, described by 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.</p>
 
-    <!-- One grid. The four panels are placed by name in style.css (grid-template-areas). -->
-    <div class="layout">
-      <section class="status-panel" aria-label="Progress">
-        <p class="status-text" role="status">Loading data...</p>
-        <dl class="readouts">
-          <div class="readout"><dt class="readout-label">Iteration</dt><dd class="readout-value iteration-value">–</dd></div>
-          <div class="readout"><dt class="readout-label">KL divergence</dt><dd class="readout-value kl-value">–</dd></div>
-          <div class="readout"><dt class="readout-label">Trustworthiness</dt><dd class="readout-value trust-value">–</dd></div>
-        </dl>
-        <canvas class="kl-chart" role="img" aria-label="Line chart of KL divergence at each iteration of the current run"></canvas>
-      </section>
+      <p class="error-banner is-hidden" role="alert"></p>
 
-      <section class="plot-panel" aria-label="Plot">
-        <canvas class="plot-canvas" role="img" aria-label="Animated t-SNE plot of the cells, colored by cell type"></canvas>
-        <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for its cell type.</p>
-      </section>
+      <!-- One grid. The four panels are placed by name in style.css (grid-template-areas). -->
+      <div class="layout">
+        <section class="status-panel" aria-label="Progress">
+          <p class="status-text" role="status">Loading data...</p>
+          <dl class="readouts"><!-- built by main.js from the tab's readouts list --></dl>
+          <canvas class="kl-chart" role="img" aria-label="Line chart of the current run"></canvas>
+        </section>
 
-      <section class="controls-panel" aria-label="Controls">
-        <div class="slider-list"><!-- built by main.js from its SLIDERS list --></div>
-        <div class="choice-list"><!-- built by main.js from its CHOICES list --></div>
-        <div class="button-row">
-          <button class="button pause-button" type="button" disabled>Pause</button>
-          <button class="button restart-button" type="button" disabled>Restart</button>
-        </div>
-      </section>
+        <section class="plot-panel" aria-label="Plot">
+          <canvas class="plot-canvas" role="img" aria-label="Animated plot of the cells, colored by cell type"></canvas>
+          <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for its cell type.</p>
+        </section>
 
-      <section class="legend-panel">
-        <h2 class="panel-title">Cell types</h2>
-        <ul class="legend-list"><!-- built by main.js from data/meta.json --></ul>
-      </section>
+        <section class="controls-panel" aria-label="Controls">
+          <div class="slider-list"><!-- built by main.js from the tab's sliders list --></div>
+          <div class="choice-list"><!-- built by main.js from the tab's choices list --></div>
+          <div class="button-row">
+            <button class="button pause-button" type="button" disabled>Pause</button>
+            <button class="button restart-button" type="button" disabled>Restart</button>
+          </div>
+        </section>
+
+        <section class="legend-panel">
+          <h2 class="panel-title">Cell types</h2>
+          <ul class="legend-list"><!-- built by main.js from data/meta.json --></ul>
+        </section>
+      </div>
     </div>
   </main>
 

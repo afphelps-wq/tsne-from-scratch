@@ -50,9 +50,12 @@
   --intro-max-width: 62ch;
   --sidebar-width: 264px;
   --kl-chart-height: 120px;
-  /* Side of the square plot: as large as fits under the heading and the KL
-     chart (its height plus the space above it) without scrolling. */
-  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--kl-chart-height) - var(--space-3))));
+  --tab-bar-height: 42px;       /* one row of tabs: line height + padding + underline */
+  --tab-underline: 3px;         /* thickness of the line under the selected tab */
+  /* Side of the square plot: as large as fits under the heading, the tab bar
+     (its height plus the space around it) and the KL chart (its height plus
+     the space above it) without scrolling. */
+  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--tab-bar-height) - var(--space-2) - var(--space-3) - var(--kl-chart-height) - var(--space-3))));
   --slider-value-width: 4ch;    /* room for the widest slider value: "10.5" or "auto" */
   --swatch-size: 12px;
   --tooltip-offset: 14px;       /* gap between the mouse and the tooltip */
@@ -97,6 +100,39 @@ body {
 }
 
 .is-hidden { display: none; }
+
+
+/* ==========================================================================
+   Tab bar: one button per algorithm, built by main.js from src/algorithms.js.
+   The selected tab (aria-selected="true") is underlined in the accent color.
+   ========================================================================== */
+.tab-bar {
+  display: flex;
+  flex-wrap: wrap;              /* on a phone, tabs that do not fit go to a second row: no sideways scrolling */
+  gap: 0 var(--space-2);
+  min-height: var(--tab-bar-height);   /* reserved before main.js adds the tabs, so the page does not jump */
+  margin: var(--space-2) 0 var(--space-3);
+  border-bottom: var(--border);
+}
+
+.tab {
+  margin-bottom: -1px;          /* the underline sits on top of the bar's own border */
+  padding: var(--space-2) var(--space-3);
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  font-weight: var(--font-weight-strong);
+  border: 0;
+  border-bottom: var(--tab-underline) solid transparent;
+  cursor: pointer;
+}
+
+.tab:hover { color: var(--color-text); }
+
+.tab[aria-selected="true"] {
+  color: var(--color-text);
+  border-bottom-color: var(--color-accent);
+}
 
 
 /* ==========================================================================
