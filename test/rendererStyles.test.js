@@ -72,6 +72,13 @@ function fakeWebGL() {
   return { gl, calls };
 }
 
+// Callbacks given to requestAnimationFrame, waiting for flushFrames().
+const queued = [];
+// Run every queued animation-frame callback, as the browser would at the next frame.
+function flushFrames() {
+  while (queued.length > 0) queued.shift()();
+}
+
 // The browser globals createRenderer touches, and a canvas that hands out the
 // stand-in context. Returns the renderer and the call log.
 function fakeRenderer() {
@@ -81,7 +88,7 @@ function fakeRenderer() {
   globalThis.document = {
     createElement: () => ({ getContext: () => ({ fillRect() {}, getImageData: () => ({ data: [255, 255, 255, 255] }) }) }),
   };
-  globalThis.requestAnimationFrame = () => 0;              // hover lookups and queued redraws are not under test
+  globalThis.requestAnimationFrame = (callback) => { queued.push(callback); return queued.length; };   // run by flushFrames()
   const canvas = { getContext: () => gl, clientWidth: 400, clientHeight: 400, width: 0, height: 0 };
   const renderer = createRenderer(canvas);
   return { renderer, calls };
@@ -148,4 +155,35 @@ test('setStyles refuses anything that is not a valid style buffer', () => {
   const { renderer } = fakeRenderer();
   assert.throws(() => renderer.setStyles([0, 1, 2]), /styles must be a Uint8Array/);
   assert.throws(() => renderer.setStyles(Uint8Array.from([7])), /a style must be 0 \(dot\), 1 \(ring\) or 2 \(hidden\)/);
+});
+
+test('setHighlight draws one point enlarged on top, as a filled dot, until it is cleared', () => {
+  const { renderer, calls } = fakeRenderer();
+  renderer.setColors(COLORS);
+  renderer.setPositions(POSITIONS);
+  renderer.setStyles(Uint8Array.from([STYLE.DOT, STYLE.RING, STYLE.DOT]));
+
+  calls.length = 0;
+  renderer.setHighlight(1);
+  assert.equal(named(calls, 'drawArrays').length, 0, 'not drawn at once:');
+  flushFrames();                                             // one redraw at the next animation frame
+  assert.deepEqual(named(calls, 'drawArrays'), [['drawArrays', 'POINTS', 0, 3], ['drawArrays', 'POINTS', 1, 1]]);
+  // The second draw is the highlight: the hover size, and a dot whatever the point's own style.
+  const sizes = named(calls, 'uniform1f').filter((row) => row[1] === 'u_pointSize').map((row) => row[2]);
+  assert.deepEqual(sizes, [config.pointSize * 2, config.hoverPointSize * 2]);
+  assert.deepEqual(named(calls, 'vertexAttrib1f').at(-1), ['vertexAttrib1f', 'a_style', STYLE.DOT]);
+
+  calls.length = 0;
+  renderer.setHighlight(1);                                  // the same point again: nothing to redraw
+  flushFrames();
+  assert.equal(calls.length, 0);
+
+  renderer.setHighlight(null);
+  flushFrames();
+  assert.deepEqual(named(calls, 'drawArrays'), [['drawArrays', 'POINTS', 0, 3]]);
+
+  calls.length = 0;
+  renderer.setHighlight(99);                                 // no such point: ignored when drawing
+  flushFrames();
+  assert.deepEqual(named(calls, 'drawArrays'), [['drawArrays', 'POINTS', 0, 3]]);
 });
