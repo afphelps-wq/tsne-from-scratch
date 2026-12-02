@@ -179,6 +179,29 @@ test('sniff handles a byte order mark, Windows line ends, a gzipped table and ve
   assert.equal(sniffedWide.plan.featureColumns.length, 3000);
 });
 
+test('sniff takes the delimiter and the header from the visitor when they are given', async () => {
+  // Guessed as comma (three fields on every line); the visitor says semicolon.
+  const file = csv('a;b,c,d\n1;2,3,4\n5;6,7,8\n');
+  assert.equal((await sniff(file)).delimiter, ',');
+  const forced = await sniff(file, { delimiter: ';' });
+  assert.equal(forced.delimiter, ';');
+  assert.equal(forced.nColumns, 2);
+  assert.deepEqual(forced.header, ['a', 'b,c,d']);
+  // A delimiter that is not in the file at all gives one column, not an error.
+  assert.equal((await sniff(file, { delimiter: '\t' })).nColumns, 1);
+
+  // A first line of text that is really data (a table with no numbers and no column names).
+  const noHeader = csv('alpha,x\nbeta,y\ngamma,x\n');
+  assert.equal((await sniff(noHeader)).hasHeader, true, 'the guess: a first line without numbers is a header');
+  const told = await sniff(noHeader, { hasHeader: false });
+  assert.equal(told.hasHeader, false);
+  assert.deepEqual(told.header, ['Column 1', 'Column 2']);
+  assert.equal(told.rows.length, 3);
+  assert.equal(told.columns[1].distinct, 2);
+  // And a first line of numbers that is really a header.
+  assert.deepEqual((await sniff(csv('1,2\n3,4\n5,6\n'), { hasHeader: true })).header, ['1', '2']);
+});
+
 test('sniff refuses an empty file', async () => {
   await rejectsWith(sniff(csv('', 'nothing.csv')), { file: 'nothing.csv', line: null, problem: /is empty/, fix: /CSV or TSV/ });
   await rejectsWith(sniff(csv('\n\n', 'blank.csv')), { file: 'blank.csv', problem: /is empty/ });

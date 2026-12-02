@@ -202,6 +202,9 @@ export function parseNumber(bytes, start, end) {
 //     - guesses the orientation: if the header's names look like cell
 //       barcodes (ACGT...-1), the cells are the columns.
 // Input:  file = a Blob or File.
+//         overrides = { delimiter, hasHeader }, both optional: what the
+//           visitor said the file is, where the guess was wrong. A value
+//           given here is used as it is, and the rest is worked out from it.
 // Output: a promise of
 //   { name, size, delimiter, hasHeader, quoted,
 //     nColumns,
@@ -216,7 +219,7 @@ export function parseNumber(bytes, start, end) {
 //     plan }                            defaultPlan(...) of all the above
 //   Throws a ParseError for an empty file.
 // Cost:   O(bytes sampled) time and memory, at most 16 MB.
-export async function sniff(file) {
+export async function sniff(file, overrides = {}) {
   const name = nameOf(file);
   let sample = null;
   let records = null;
@@ -234,7 +237,8 @@ export async function sniff(file) {
   let delimiter = ',';
   let best = -1;
   let nColumns = 1;
-  for (const candidate of DELIMITERS) {
+  const forced = typeof overrides.delimiter === 'string' && overrides.delimiter.length === 1;
+  for (const candidate of forced ? [{ value: overrides.delimiter }] : DELIMITERS) {
     const code = candidate.value.charCodeAt(0);
     const tally = new Map();                             // field count -> how many records have it
     for (const record of records) {
@@ -243,7 +247,7 @@ export async function sniff(file) {
     }
     let modal = 1, agreeing = 0;
     for (const [count, times] of tally) if (times > agreeing || (times === agreeing && count > modal)) { modal = count; agreeing = times; }
-    const score = modal > 1 ? agreeing * 1000 + Math.min(modal, 999) : 0;   // agreement first, then width
+    const score = modal > 1 || forced ? agreeing * 1000 + Math.min(modal, 999) : 0;   // agreement first, then width
     if (score > best) { best = score; delimiter = candidate.value; nColumns = modal; }
   }
   const code = delimiter.charCodeAt(0);
@@ -259,7 +263,9 @@ export async function sniff(file) {
   // --- header: the first record holds no number. (A table of text only is
   // taken to have one as well: a file without column names is the rarer case,
   // and the visitor can untick "has a header" in the preview.)
-  const hasHeader = !table[0].some((text) => !missing(text) && !Number.isNaN(numberOf(text)));
+  const hasHeader = typeof overrides.hasHeader === 'boolean'
+    ? overrides.hasHeader
+    : !table[0].some((text) => !missing(text) && !Number.isNaN(numberOf(text)));
   const dataRows = (hasHeader ? table.slice(1) : table).filter((row) => row.length === nColumns);
   const header = hasHeader
     ? Array.from({ length: nColumns }, (_, c) => (table[0][c] !== undefined && table[0][c] !== '' ? table[0][c] : `Column ${c + 1}`))
