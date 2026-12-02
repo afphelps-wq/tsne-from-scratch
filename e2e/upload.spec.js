@@ -42,6 +42,9 @@ test.beforeEach(async ({ context, page }) => {
     if (route.request().url() !== TF_CDN) return route.abort();
     return route.fulfill({ path: TF_LOCAL, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' } });
   });
+  // The page's two web fonts: answered with an empty stylesheet, so the page
+  // uses its fallback fonts and nothing is fetched from Google.
+  await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
   await page.goto('./#compare');
   await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
 });
