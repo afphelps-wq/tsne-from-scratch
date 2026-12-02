@@ -51,7 +51,7 @@ import { createKlChart } from './klChart.js';
 import { ALGORITHMS, SHARED_PHASES, unmetRequirement } from './algorithms.js';
 import {
   builtinDataset, checkDataset, capabilities, ensureCounts, dataMessage,
-  labelColors, setActiveLabel as chooseLabel, activeColumn, cellText,
+  labelColors, setActiveLabel as chooseLabel, activeColumn, cellText, describeDataset,
 } from './dataset.js';
 import { createCompare } from './compare.js';
 
@@ -65,6 +65,16 @@ const RESTART_DELAY_MS = 300;   // wait this long after the last slider movement
 const BLANK = '–';              // a readout with nothing to show yet
 const NO_POINTS = new Float32Array(0);   // what the plot shows for a tab that has no frame yet
 
+// The buttons of the dataset bar, left to right. `showFor` says for which
+// datasets a button is there; `run` is what pressing it does.
+const DATASET_ACTIONS = [
+  { id: 'upload', label: 'Use your own data', showFor: () => true, run: openUpload },
+  { id: 'builtin', label: 'Back to PBMC3k', showFor: (ds) => ds.source !== 'builtin', run: backToBuiltin },
+];
+
+// The "Color by" option that is not a label column: every cell the same color.
+const NO_LABEL_OPTION = { value: -1, text: 'One color (no labels)' };
+
 // The one tab that is not an algorithm. Its id is its URL hash, like theirs.
 const COMPARE = {
   id: 'compare',
@@ -77,6 +87,9 @@ const COMPARE = {
  **********************************************/
 
 const dom = {
+  datasetTitle: document.querySelector('.dataset-title'),
+  datasetDetail: document.querySelector('.dataset-detail'),
+  datasetActions: document.querySelector('.dataset-actions'),
   tabBar: document.querySelector('.tab-bar'),
   tabNote: document.querySelector('.tab-note'),
   tabPanel: document.querySelector('.tab-panel'),
@@ -101,9 +114,39 @@ const dom = {
   restartButton: document.querySelector('.restart-button'),
   legendTitle: document.querySelector('.legend-title'),
   legendList: document.querySelector('.legend-list'),
+  colorBy: document.querySelector('.color-by'),
+  colorBySelect: document.querySelector('.color-by-select'),
+  datasetNotes: document.querySelector('.dataset-notes'),
+  datasetNotesList: document.querySelector('.dataset-notes-list'),
   legendRing: document.querySelector('.legend-ring'),
   legendRingText: document.querySelector('.legend-ring-text'),
   tooltip: document.querySelector('.tooltip'),
+  // The upload dialog's elements, handed to src/upload.js as they are.
+  upload: {
+    dialog: document.querySelector('.upload-dialog'),
+    closeButton: document.querySelector('.upload-close'),
+    dropZone: document.querySelector('.drop-zone'),
+    fileInput: document.querySelector('.file-input'),
+    folderInput: document.querySelector('.folder-input'),
+    sampleButton: document.querySelector('.sample-button'),
+    sampleList: document.querySelector('.sample-list'),
+    recognized: document.querySelector('.recognized-list'),
+    problems: document.querySelector('.upload-problems'),
+    previewSection: document.querySelector('.upload-preview'),
+    previewSummary: document.querySelector('.preview-summary'),
+    tableControls: document.querySelector('.table-controls'),
+    previewTable: document.querySelector('.preview-table'),
+    roleList: document.querySelector('.role-list'),
+    labelSection: document.querySelector('.upload-labels'),
+    labelChoices: document.querySelector('.label-choices'),
+    sizeSection: document.querySelector('.upload-size'),
+    sizeText: document.querySelector('.size-text'),
+    sizeControls: document.querySelector('.size-controls'),
+    error: document.querySelector('.upload-error'),
+    progressList: document.querySelector('.progress-list'),
+    loadButton: document.querySelector('.load-button'),
+    cancelButton: document.querySelector('.cancel-button'),
+  },
 };
 
 /**********************************************
@@ -119,6 +162,8 @@ const tabButtons = [];        // every button of the tab bar, left to right (the
 let compare = null;           // the Compare view (src/compare.js)
 let compareButton = null;     // its button in the tab bar
 let comparing = false;        // is the Compare tab on screen?
+let upload = null;            // the upload panel (src/upload.js), made the first time it is opened
+const datasetButtons = new Map();   // id of a DATASET_ACTIONS entry -> its button
 
 // Everything one tab remembers while another is on screen.
 function newTab(config) {
@@ -173,6 +218,7 @@ async function init() {
   new ResizeObserver(() => renderer.resize()).observe(dom.canvas);   // layout changes without a window resize
   new ResizeObserver(resizeChart).observe(dom.chart);
 
+  buildDatasetBar();
   buildTabBar();
   compare = createCompare({
     view: dom.compareView,
@@ -198,8 +244,10 @@ async function init() {
   // tab the visitor landed on: then they are fetched side by side with the rest.
   const landedOnCounts = first !== COMPARE && (first.config.requires || []).includes('counts');
   try {
-    setDataset(await builtinDataset({ withCounts: landedOnCounts }));
+    const builtin = await builtinDataset({ withCounts: landedOnCounts });
+    if (currentDataset === null) setDataset(builtin);   // unless the visitor's own data arrived first
   } catch (error) {
+    if (currentDataset !== null) return;                 // their data is on screen: PBMC3k not loading does not matter
     for (const tab of tabs.values()) fail(tab, error);   // no data: no tab can run, and each one says why
     if (comparing) refreshCompare();
   }
@@ -438,6 +486,7 @@ function setDataset(ds) {
   const replacing = currentDataset !== null;
   currentDataset = ds;
   if (replacing) for (const tab of tabs.values()) resetTab(tab);
+  showDataset();
   showAvailability();
   showLabels();
 
@@ -527,7 +576,64 @@ function showLabels() {
 // none). Only colors change: no tab runs again.
 function setActiveLabel(index) {
   chooseLabel(currentDataset, index);                // throws if there is no such column
+  dom.colorBySelect.value = String(index);
   showLabels();
+  if (active) dom.canvas.setAttribute('aria-label', plotLabel(active));
+}
+
+// One button per entry of DATASET_ACTIONS. Which of them are visible is
+// decided by showDataset(), once there is a dataset to ask.
+function buildDatasetBar() {
+  for (const action of DATASET_ACTIONS) {
+    const button = element('button', 'button dataset-action', action.label);
+    button.type = 'button';
+    button.addEventListener('click', () => action.run().catch(showPageError));
+    if (!action.showFor({ source: 'builtin' })) button.classList.add('is-hidden');   // until data says otherwise: PBMC3k
+    datasetButtons.set(action.id, button);
+    dom.datasetActions.append(button);
+  }
+  dom.colorBySelect.addEventListener('change', () => setActiveLabel(Number(dom.colorBySelect.value)));
+}
+
+// Everything on the page that names or describes the current dataset: the
+// dataset bar, the "Color by" choice and the "About this dataset" box.
+function showDataset() {
+  const ds = currentDataset;
+  const { title, detail } = describeDataset(ds);
+  dom.datasetTitle.textContent = title;
+  dom.datasetDetail.textContent = detail;
+  for (const action of DATASET_ACTIONS) datasetButtons.get(action.id).classList.toggle('is-hidden', !action.showFor(ds));
+
+  // "Color by": every label column, and "one color". The built-in data has
+  // one column and no choice to make, so it has no such control.
+  const uploaded = ds.source !== 'builtin';
+  dom.colorBy.classList.toggle('is-hidden', !uploaded);
+  dom.colorBySelect.replaceChildren(
+    ...ds.labelColumns.map((column, index) => new Option(column.name, String(index))),
+    new Option(NO_LABEL_OPTION.text, String(NO_LABEL_OPTION.value)),
+  );
+  dom.colorBySelect.value = String(ds.activeLabel);
+
+  // What was done to the data on its way in.
+  dom.datasetNotes.classList.toggle('is-hidden', ds.notes.length === 0);
+  dom.datasetNotes.open = false;
+  dom.datasetNotesList.replaceChildren(...ds.notes.map((note) => element('li', 'dataset-note', note)));
+}
+
+// "Use your own data": open the upload panel. Its code (the parsers, the
+// preview, the form) is only downloaded now, the first time it is wanted.
+async function openUpload() {
+  if (!upload) {
+    const { createUpload } = await import('./upload.js');
+    upload = createUpload(dom.upload, { onDataset: setDataset, deviceMemory: navigator.deviceMemory });
+  }
+  upload.open();
+}
+
+// "Back to PBMC3k". Its files are already in memory (src/data.js caches
+// them), so this is immediate unless they never loaded.
+async function backToBuiltin() {
+  setDataset(await builtinDataset());
 }
 
 
@@ -868,7 +974,7 @@ function resizeChart() {
 // Fill every panel from one tab: its registry entry and its remembered state.
 function show(tab) {
   selectTabButton(tab.button);
-  dom.intro.textContent = tab.config.intro;
+  dom.intro.textContent = introFor(tab);
   dom.canvas.setAttribute('aria-label', plotLabel(tab));
 
   dom.readouts.replaceChildren(...tab.readoutRows);
@@ -939,6 +1045,13 @@ function showPageError(error) {
   dom.errorBanner.textContent = error.message;
   dom.errorBanner.classList.remove('is-hidden');
   dom.statusText.textContent = 'Stopped by an error';
+}
+
+// The tab's intro: the registry's text, or its wording for any data when the
+// data is not the built-in set the text was written about.
+function introFor(tab) {
+  const uploaded = currentDataset !== null && currentDataset.source !== 'builtin';
+  return uploaded && tab.config.introAny ? tab.config.introAny : tab.config.intro;
 }
 
 // What a screen reader says the plot is.
