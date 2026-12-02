@@ -3,11 +3,9 @@ import assert from 'node:assert/strict';
 import { perCellPreservation } from '../src/preservation.js';
 import { squaredDistances, knnIndices, mulberry32 } from '../src/tsne.js';
 
-// perCellPreservation is a stub for the author to write (src/preservation.js),
-// so the tests that call it are marked `todo`: they run and fail, and
-// node --test reports a failing todo test without counting it as a failure.
-// Once the function is written and they pass, delete TODO from each of them.
-const TODO = { todo: 'perCellPreservation is still a stub in src/preservation.js' };
+// perCellPreservation began as a stub for the author to write
+// (src/preservation.js), and these tests were marked `todo` until it was
+// written. It is written now, so they are ordinary tests.
 
 // A 4-point example small enough to check by hand. The points sit on a number
 // line, once "in the data" and once "in the picture":
@@ -45,7 +43,7 @@ test('the 4-point example: its neighbor lists are the ones knnIndices finds', ()
   }
 });
 
-test('perCellPreservation, k = 1: 1 where the nearest neighbor is the same point, else 0', TODO, () => {
+test('perCellPreservation, k = 1: 1 where the nearest neighbor is the same point, else 0', () => {
   // Nearest in the data:    A -> B, B -> A, C -> B, D -> C
   // Nearest in the picture: A -> B, B -> A, C -> D, D -> B
   // A and B kept theirs. C and D did not.
@@ -53,7 +51,7 @@ test('perCellPreservation, k = 1: 1 where the nearest neighbor is the same point
   assert.deepEqual(kept, Float64Array.of(1, 1, 0, 0));
 });
 
-test('perCellPreservation, k = 2: the share of the two nearest that were kept, in any order', TODO, () => {
+test('perCellPreservation, k = 2: the share of the two nearest that were kept, in any order', () => {
   // A: {B, C} and {B, D} share B         -> 1 of 2
   // B: {A, C} and {A, D} share A         -> 1 of 2
   // C: {B, A} and {D, B} share B         -> 1 of 2
@@ -62,12 +60,12 @@ test('perCellPreservation, k = 2: the share of the two nearest that were kept, i
   assert.deepEqual(kept, Float64Array.of(0.5, 0.5, 0.5, 1));
 });
 
-test('perCellPreservation, k = 3: with 4 points every other point is a neighbor, so all are kept', TODO, () => {
+test('perCellPreservation, k = 3: with 4 points every other point is a neighbor, so all are kept', () => {
   const kept = perCellPreservation(firstK(NEAREST_IN_DATA, 3), firstK(NEAREST_IN_PICTURE, 3));
   assert.deepEqual(kept, Float64Array.of(1, 1, 1, 1));
 });
 
-test('perCellPreservation: its mean over cells is the knnPreservation average, shared neighbors / (N x k)', TODO, () => {
+test('perCellPreservation: its mean over cells is the knnPreservation average, shared neighbors / (N x k)', () => {
   const N = 40, k = 5;
   const Dhigh = squaredDistances(randomMatrix(N, 6, 1));
   const Dlow = squaredDistances(randomMatrix(N, 2, 2));    // an unrelated 2D layout
@@ -90,4 +88,23 @@ test('perCellPreservation: its mean over cells is the knnPreservation average, s
   assert.ok(kept.every((value) => value >= 0 && value <= 1));
   const mean = kept.reduce((sum, value) => sum + value, 0) / N;
   assert.ok(Math.abs(mean - expected) < 1e-12, `${mean} vs ${expected}`);
+});
+
+test('perCellPreservation: plain arrays work too, the inputs are not changed, and one point after another does not mix up', () => {
+  // Point 0's neighbors in the data are 1 and 2; point 1's are 0 and 2. In
+  // the picture point 1 has 0 and 3: if marks left by point 0 (on 1 and 2)
+  // were still read for point 1, it would count 2 too. It must count only 0.
+  const knnHigh = [[1, 2], [0, 2], [0, 1], [2, 1]];
+  const knnLow = [[2, 1], [0, 3], [3, 1], [0, 1]];
+  const before = JSON.stringify([knnHigh, knnLow]);
+  assert.deepEqual(perCellPreservation(knnHigh, knnLow), Float64Array.of(1, 0.5, 0.5, 0.5));
+  assert.equal(JSON.stringify([knnHigh, knnLow]), before);
+});
+
+test('perCellPreservation: no points give an empty result, and lists that do not match are refused', () => {
+  assert.deepEqual(perCellPreservation([], []), new Float64Array(0));
+  const two = [Int32Array.of(1), Int32Array.of(0)];
+  assert.throws(() => perCellPreservation(two, [Int32Array.of(1)]), /same number of points, got 2 and 1/);
+  assert.throws(() => perCellPreservation(two, [Int32Array.of(1), Int32Array.of(0, 1)]), /point 1: expected 1 neighbors in both lists, got 1 and 2/);
+  assert.throws(() => perCellPreservation([new Int32Array(0)], [new Int32Array(0)]), /at least 1 neighbor/);
 });

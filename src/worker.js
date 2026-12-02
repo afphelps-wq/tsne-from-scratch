@@ -43,8 +43,8 @@
 //         nearest neighbors in the finished picture: 0 = all of them lost,
 //         1 = all of them kept. mean: the average of values.
 //         Sent once per run, after 'metrics'. Not sent at all if
-//         perCellPreservation (preservation.js) throws, which it does while
-//         it is still a stub: the run finishes without it.
+//         perCellPreservation (preservation.js) throws (it began as a stub
+//         that always did): the run finishes without it.
 //     { type: 'error', runId, message }
 //
 // Memory: one N x N matrix of doubles is 56 MB at N = 2,638. tsne.js needs
@@ -434,10 +434,11 @@ async function score(runId, X, Y) {
 
 // Work out the 'preservation' message and post it.
 //
-// perCellPreservation may still be a stub that throws. Whatever goes wrong
-// in it, the run itself is fine: post nothing, say why in the console (once,
-// not after every run) and let the run finish. The page leaves its "Color by"
-// control switched off until this message arrives.
+// perCellPreservation began as a stub that throws, and this guard is kept
+// now that it is written. Whatever goes wrong in it, the run itself is fine:
+// post nothing, say why in the console (once, not after every run) and let
+// the run finish. The page leaves its "Color by" control switched off until
+// this message arrives.
 let preservationWarned = false;
 function postPreservation(runId, knnHigh, knnLow) {
   const N = knnHigh.length;

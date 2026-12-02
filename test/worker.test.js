@@ -480,7 +480,7 @@ test('lateExaggeration 4 pulls three blobs tighter than standard t-SNE does', { 
 
 test("scoring also posts each cell's neighbor preservation, or nothing while perCellPreservation throws", { timeout: 30000 }, async () => {
   // What the worker should send, worked out here from the same pieces.
-  // perCellPreservation starts life as a stub that throws ('TODO: implement').
+  // perCellPreservation started life as a stub that throws ('TODO: implement').
   // This test holds either way: with the stub the worker must post nothing,
   // and once the function is written it must post exactly what it returns.
   const reference = runTSNE(X, { perplexity: 10, iterations: 60, seed: 7 });
