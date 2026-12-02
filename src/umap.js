@@ -25,7 +25,7 @@
  * The pipeline, in the order of the functions below (Algorithm 1):
  *
  *   knnGraph        each cell's k nearest neighbors, exactly
- *   smoothKnnDist   a personal distance scale (rho, sigma) for each cell     (YOU WRITE)
+ *   smoothKnnDist   a personal distance scale (rho, sigma) for each cell
  *   fuzzyGraph      edge weights, made symmetric, weak edges dropped
  *   findAB          the shape of the 2D similarity curve, from min_dist
  *   spectralInit    a starting layout from the graph's eigenvectors
@@ -168,7 +168,9 @@ export function knnRows(Dsq, k, from, to, indices, distances) {
  *   2. Each cell's own distance scale        *
  **********************************************/
 
-// smoothKnnDist(dists, k, nIter = 64, bandwidth = 1)                 (YOU WRITE)
+// smoothKnnDist(dists, k, nIter = 64, bandwidth = 1)
+// (Originally marked "YOU WRITE" for the author. Implemented by Claude on
+// 2026-12-02 at the author's request, to get the UMAP tab running.)
 // What it is for: gives every cell its own ruler. Cells in a crowded region
 //   have neighbors at distance 2; cells in a sparse region have neighbors at
 //   distance 20. UMAP wants both to count as "about as well connected", so
@@ -210,8 +212,8 @@ export function knnRows(Dsq, k, from, to, indices, distances) {
 // Output: { rho: Float64Array(N), sigma: Float64Array(N) }
 // Cost:   time O(N x nIter x k), memory O(N).
 //
-// To match umap-learn's smooth_knn_dist (umap_.py), which the test compares
-// against to a relative error of 1e-6, follow its search exactly:
+// The search follows umap-learn's smooth_knn_dist (umap_.py) step for step,
+// which is what lets the test compare against it to a relative error of 1e-6:
 //   - rho_i is the smallest distance in the row that is greater than 0. (If a
 //     row has no positive distance at all, rho_i stays 0.)
 //   - The sum skips entry 0 of the row (the cell itself) and runs over
@@ -228,7 +230,66 @@ export function knnRows(Dsq, k, from, to, indices, distances) {
 //     a cell whose neighbors are all at (almost) the same distance from
 //     getting a sigma of nearly 0.
 export function smoothKnnDist(dists, k, nIter = 64, bandwidth = 1) {
-  throw new Error('TODO: implement');
+  if (!(Number.isInteger(k) && k >= 2) || dists.length % k !== 0) {
+    throw new RangeError(`dists must hold whole rows of k = ${k} distances, got ${dists.length} numbers`);
+  }
+  const N = dists.length / k;
+  const target = Math.log2(k) * bandwidth;      // what every cell's weights must add up to
+  const rho = new Float64Array(N);
+  const sigma = new Float64Array(N);
+
+  // The mean of ALL the distances: the minimum-sigma rule needs it for a cell
+  // whose rho is 0. One pass, before the per-cell loop.
+  let total = 0;
+  for (let t = 0; t < dists.length; t++) total += dists[t];
+  const meanAll = total / dists.length;
+
+  for (let i = 0; i < N; i++) {
+    const base = i * k;                         // row i is dists[base .. base + k)
+
+    // rho_i: the smallest distance in the row that is above 0, i.e. the
+    // distance to the nearest neighbor that is not a copy of the cell itself.
+    // The row's sum is collected in the same pass, for the rule at the end.
+    let nearest = 0;
+    let rowSum = 0;
+    for (let c = 0; c < k; c++) {
+      const d = dists[base + c];
+      rowSum += d;
+      if (d > 0 && (nearest === 0 || d < nearest)) nearest = d;
+    }
+    rho[i] = nearest;
+
+    // Binary search for sigma_i. `lo` and `hi` bracket the answer; `mid` is
+    // the current guess. The sum grows with sigma (a wider curve gives every
+    // neighbor more weight), so a sum that is too big means sigma is too big.
+    let lo = 0;
+    let hi = Infinity;                          // no upper bound known yet
+    let mid = 1;                                // umap-learn's first guess
+    for (let iteration = 0; iteration < nIter; iteration++) {
+      let sum = 0;
+      for (let c = 1; c < k; c++) {             // entry 0 is the cell itself: not a neighbor
+        const shifted = dists[base + c] - nearest;          // distance on the cell's own scale
+        sum += shifted > 0 ? Math.exp(-shifted / mid) : 1;  // at or inside rho: full weight 1
+      }
+      if (Math.abs(sum - target) < SMOOTH_K_TOLERANCE) break;   // close enough: found
+
+      if (sum > target) {
+        hi = mid;                               // too wide: the answer is below mid
+        mid = (lo + hi) / 2;
+      } else {
+        lo = mid;                               // too narrow: the answer is above mid
+        mid = hi === Infinity ? mid * 2 : (lo + hi) / 2;    // no ceiling yet: double; otherwise bisect
+      }
+    }
+
+    // The minimum-sigma rule: never narrower than 0.001 x a typical distance
+    // (the row's own mean, or the global mean for a cell whose rho is 0).
+    // Without it, a cell whose neighbors are all at the same distance, whose
+    // sum can never come down to the target, would end with sigma near 0.
+    const floor = MIN_K_DIST_SCALE * (nearest > 0 ? rowSum / k : meanAll);
+    sigma[i] = mid < floor ? floor : mid;
+  }
+  return { rho, sigma };
 }
 
 

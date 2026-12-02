@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- The page in miniature: three clusters of cells, in the colors of the first three cell types in data/meta.json. -->
+  <circle cx="5" cy="5" r="3.2" fill="#1f77b4"/>
+  <circle cx="11.2" cy="6.2" r="2.8" fill="#ff7f0e"/>
+  <circle cx="7.6" cy="11.6" r="2.6" fill="#2ca02c"/>
+</svg>

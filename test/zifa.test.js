@@ -16,16 +16,9 @@ import {
 import { parseCsr } from '../src/data.js';
 import { mulberry32, randn } from '../src/tsne.js';
 
-// dropoutProbability and updateLambda are stubs for the author to write
-// (src/zifa.js), so the tests that need them are marked `todo`: they run and
-// fail, and node --test reports a failing todo test without counting it as a
-// failure. Once a function is written and its tests pass, delete its TODO
-// from each of them.
-const TODO_DROPOUT = { todo: 'dropoutProbability is still a stub in src/zifa.js' };
-const TODO_LAMBDA = { todo: 'updateLambda is still a stub in src/zifa.js' };
-
-// Is updateLambda still the stub? Only used to skip the one test that checks
-// what happens WHILE it is.
+// Is updateLambda a stub (a function that throws 'TODO: implement')? It is
+// not, but mStep still copes if it ever is again; this flag keeps the one test
+// of that, and skips it otherwise.
 const LAMBDA_STUBBED = (() => {
   try { updateLambda({ sumEx2Zero: 1 }, { values: Float64Array.from([1, 2]) }, 0.1); return false; } catch (err) { return err.message === 'TODO: implement'; }
 })();
@@ -335,10 +328,10 @@ test('factorAnalysis climbs from its start to a fixed point, and reports the Gau
 
 
 /**********************************************
- *      dropoutProbability (YOU WRITE)        *
+ *             dropoutProbability             *
  **********************************************/
 
-test('dropoutProbability is exp(-lambda x^2): 1 at x = 0, falling as |x| grows', TODO_DROPOUT, () => {
+test('dropoutProbability is exp(-lambda x^2): 1 at x = 0, falling as |x| grows', () => {
   assert.equal(dropoutProbability(0, 0.3), 1);
   close(dropoutProbability(2, 0.1), Math.exp(-0.4), 1e-15);
   close(dropoutProbability(-2, 0.1), Math.exp(-0.4), 1e-15, 'x and -x drop out alike');
@@ -347,7 +340,7 @@ test('dropoutProbability is exp(-lambda x^2): 1 at x = 0, falling as |x| grows',
   assert.ok(dropoutProbability(2, 0.1) > dropoutProbability(2, 0.5), 'a larger lambda drops less');
 });
 
-test('dropoutProbability predicts the zero fraction of data simulated from the model', TODO_DROPOUT, () => {
+test('dropoutProbability predicts the zero fraction of data simulated from the model', () => {
   // One gene, no latent structure: x ~ Normal(2, 0.5^2), dropped with exp(-lambda x^2).
   const rng = mulberry32(8);
   const lambda = 0.2, draws = 40000;
@@ -534,7 +527,7 @@ test('while updateLambda is a stub, mStep keeps lambda and says so', { skip: !LA
 
 
 /**********************************************
- *        updateLambda (YOU WRITE)            *
+ *                updateLambda                *
  **********************************************/
 
 // The objective updateLambda maximizes: the lambda terms of the expected
@@ -545,7 +538,7 @@ function lambdaObjective(lambda, sumEx2Zero, values) {
   return q;
 }
 
-test('updateLambda returns the maximum of its objective', TODO_LAMBDA, () => {
+test('updateLambda returns the maximum of its objective', () => {
   const rng = mulberry32(9);
   for (const [sumEx2Zero, count] of [[40, 200], [500, 300], [3, 50]]) {
     const values = Float64Array.from({ length: count }, () => 0.5 + 3 * rng());
@@ -560,7 +553,7 @@ test('updateLambda returns the maximum of its objective', TODO_LAMBDA, () => {
   }
 });
 
-test('with updateLambda, mStep moves lambda and the likelihood still never falls', TODO_LAMBDA, () => {
+test('with updateLambda, mStep moves lambda and the likelihood still never falls', () => {
   const { Y } = simulate({ N: 200, G: 30, K: 2, lambda: 0.1, seed: 4 });
   let params = { ...initParams(Y, 2, 1), lambda: 0.5 };   // start lambda far from the truth
   let previous = -Infinity;
@@ -601,7 +594,7 @@ test('parameter recovery: the latent positions come back up to a rotation (Procr
   assert.ok(r2 > 0.9, `Procrustes R^2 between the recovered and the true latent positions: ${r2.toFixed(4)}`);
 });
 
-test('parameter recovery: lambda comes back within 20%', TODO_LAMBDA, () => {
+test('parameter recovery: lambda comes back within 20%', () => {
   const { Y, params } = simulate({ N: 300, G: 40, K: 2, lambda: 0.1, seed: 1 });
   const run = runZIFA(Y, 2, { maxIter: 200 });
   assert.equal(run.lambdaUpdated, true);
@@ -662,7 +655,7 @@ test('on the real counts, 20 EM iterations land near the reference latent (Procr
   }
 });
 
-test('with updateLambda, 20 iterations reproduce the reference: its latent (R^2 > 0.99) and its lambda (within 1%)', { ...TODO_LAMBDA, skip: !reference.zifa && 'reference_v2.json has no zifa entry' }, () => {
+test('with updateLambda, 20 iterations reproduce the reference: its latent (R^2 > 0.99) and its lambda (within 1%)', { skip: !reference.zifa && 'reference_v2.json has no zifa entry' }, () => {
   const run = runZIFA(realData(reference.zifa.genes), 2, { maxIter: 20, tol: 0 });
   assert.equal(run.lambdaUpdated, true);
   const r2 = procrustesR2(atTestCells(run.Z), Float64Array.from(reference.zifa.latent.flat()));
