@@ -538,6 +538,7 @@ export function createEStep(Y, K = DEFAULTS.k) {
     zeroWeight: new Float64Array(G),        // 2 lambda d_j: a zero gene's weight in Lambda
     extraWeight: new Float64Array(G),       // 1 / sigma_j^2 - 2 lambda d_j: what changes when gene j is non-zero
     zeroTerm: new Float64Array(G),          // a zero gene's part of the log-likelihood that does not involve z
+    observedTerm: new Float64Array(G),      // what an observed entry of gene j adds to the log-likelihood before its own y is looked at
     baseLambda: new Float64Array(K * K),    // Lambda_0: every gene a zero
     baseB: new Float64Array(K),             // b_0
     baseLogLik: 0,                          // sum of zeroTerm over all genes
@@ -565,7 +566,7 @@ export function createEStep(Y, K = DEFAULTS.k) {
 // Output: nothing (fills work, and clears the sums of the previous E-step).
 // Cost:   O(G K^2).
 export function beginEStep(work, params) {
-  const { G, K, invSigma2, shrink, zeroWeight, extraWeight, zeroTerm, baseLambda, baseB } = work;
+  const { G, K, invSigma2, shrink, zeroWeight, extraWeight, zeroTerm, observedTerm, baseLambda, baseB } = work;
   const { A, mu, sigma2, lambda } = params;
   work.params = params;
 
@@ -584,6 +585,10 @@ export function beginEStep(work, params) {
     // (m = a_j.z + mu_j; the z-dependent parts are in Lambda_0 and b_0).
     zeroTerm[j] = 0.5 * Math.log(d) - lambda * d * mu[j] * mu[j];
     baseLogLik += zeroTerm[j];
+    // An observed entry swaps that term for the normalizer of its Gaussian,
+    // -log(2 pi sigma_j^2) / 2. Both are per-gene constants, so the swap is
+    // worked out here once and not once per entry in the hot loop.
+    observedTerm[j] = -0.5 * (LOG_2PI + Math.log(sigma2[j])) - zeroTerm[j];
     for (let k = 0; k < K; k++) {
       const scaled = weight * A[j * K + k];
       baseB[k] -= scaled * mu[j];                             // b_0 = -sum_j 2 lambda d_j mu_j a_j
@@ -611,7 +616,7 @@ export function beginEStep(work, params) {
 //         average at G = 500). No allocation.
 export function eStepRows(work, from, to) {
   const {
-    Y, K, invSigma2, zeroWeight, extraWeight, zeroTerm, baseLambda, baseB,
+    Y, K, invSigma2, zeroWeight, extraWeight, observedTerm, baseLambda, baseB,
     Ez, sumZ, sumZZ, nzZ, nzZZ, nzYZ, L, b, mean, cov, column,
   } = work;
   const { indptr, indices, values } = Y;
@@ -644,12 +649,12 @@ export function eStepRows(work, from, to) {
         for (let l = 0; l < K; l++) L[k * K + l] += scaled * A[j * K + l];   // Lambda += extra a_j a_j^T
       }
       // Log-likelihood of an observed value, the part without z:
-      //   log Normal(y | mu_j, sigma_j^2 only) + log(1 - exp(-lambda y^2))
-      // The second term is "it was not dropped", 1 minus the dropout
-      // probability of Eq. 3; -expm1(-t) is 1 - exp(-t) without the
-      // cancellation for small t. The zero-gene term it replaces comes off.
-      cellLogLik += -0.5 * (LOG_2PI - Math.log(invSigma2[j])) - 0.5 * residual * residual * invSigma2[j]
-        + Math.log(-Math.expm1(-lambda * y * y)) - zeroTerm[j];
+      //   log Normal(y | mu_j, sigma_j^2) + log(1 - exp(-lambda y^2))
+      // in place of the zero-gene term (observedTerm holds the constants of
+      // that swap). The last term is "it was not dropped", 1 minus the
+      // dropout probability of Eq. 3; -expm1(-t) is 1 - exp(-t) without the
+      // cancellation for small t.
+      cellLogLik += observedTerm[j] - 0.5 * residual * residual * invSigma2[j] + Math.log(-Math.expm1(-lambda * y * y));
     }
 
     // E[z] = Lambda^-1 b and Cov[z] = Lambda^-1, by Cholesky: Lambda = L L^T
