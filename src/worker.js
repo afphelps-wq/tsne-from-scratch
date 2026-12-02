@@ -37,6 +37,11 @@
 //         kl: null until the first KL computation (iteration 25). Always
 //         measured against plain P, whatever the exaggeration.
 //     { type: 'metrics', runId, trustworthiness, k }
+//     { type: 'preservation', runId, values, mean, k }
+//         values: Float32Array(n), for every cell the share of its k nearest
+//         neighbors in the data that are still its k nearest in the finished
+//         picture; mean: their average. Sent once per run, after 'metrics'.
+//         Both scores come from src/metrics.js, which every worker uses.
 //     { type: 'error', runId, message }
 //
 // Memory: one N x N matrix of doubles is 56 MB at N = 2,638. tsne.js needs
@@ -48,12 +53,11 @@
 import {
   squaredDistances, findBeta, symmetrize,
   initY, step, computeQ, klDivergence,
-  toRows, trustworthiness,
 } from './tsne.js';
+import { scoreAndReport } from './metrics.js';
 
 const KL_EVERY = 25;        // KL is a full extra pass over all pairs: compute it rarely
 const ROWS_PER_SLICE = 32;  // neighbor rows solved between checkpoints (about 25 ms)
-const TRUST_K = 10;         // neighborhood size for the final trustworthiness score
 const INIT_STD = 1e-4;      // spread of the starting layout: initY in tsne.js uses 1e-4 x randn
 const PCA_HOLD_MS = 1000;   // how long the PCA starting picture stays up before optimizing starts
 const HOLD_SLICE_MS = 50;   // that wait is cut into slices this long, with a checkpoint after each
@@ -378,10 +382,12 @@ function postFrame(runId, state, kl) {
   self.postMessage({ type: 'frame', runId, iter: state.iter, kl, positions }, [positions.buffer]);
 }
 
-// Trustworthiness of the finished picture. It sorts every row of the high-D
-// distances, about 2 s at N = 2,638, and tsne.js offers it only as one call,
-// so it runs once here and never per frame. Messages that arrive during that
-// call are handled as soon as it returns.
+// The scores of the finished picture: trustworthiness and per-cell neighbor
+// preservation, computed by src/metrics.js exactly as for every other tab.
+// Trustworthiness sorts every row of the high-D distances, about 2 s at
+// N = 2,638, and tsne.js offers it only as one call, so scoring runs once
+// here and never per frame. Messages that arrive during that call are
+// handled as soon as it returns.
 async function score(runId, X, Y) {
   cache.P = null;                         // nothing below needs P; free it first
   cache.perplexity = null;
@@ -389,14 +395,11 @@ async function score(runId, X, Y) {
   status(runId, 'scoring');
   if (!(await checkpoint(runId))) return;
 
-  if (TRUST_K < X.length / 2) {           // the formula's own limit on k
-    const Dhigh = squaredDistances(X);
-    const Dlow = squaredDistances(toRows(Y));
-    if (!(await checkpoint(runId))) return;
-    const value = trustworthiness(Dhigh, Dlow, TRUST_K);
-    self.postMessage({ type: 'metrics', runId, trustworthiness: value, k: TRUST_K });
-    if (!(await checkpoint(runId))) return;
-  }
+  const finished = await scoreAndReport(X, Y, {
+    checkpoint: () => checkpoint(runId),
+    post: (message, transfer = []) => self.postMessage({ ...message, runId }, transfer),
+  });
+  if (!finished) return;                  // cancelled while scoring
 
   activeRun = null;
   status(runId, 'done');

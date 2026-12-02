@@ -14,6 +14,7 @@
 //   renderer.setAutoFit(bool);    // true while t-SNE runs; the user's first pan or zoom sets it false
 //   renderer.getView();           // { centerX, centerY, pixelsPerUnit, autoFit } (a copy, read-only)
 //   renderer.setView(view);       // put the camera back where an earlier getView() found it
+//   renderer.setHighlight(index); // draw one point enlarged, as if hovered (or null for none): for linked hover
 //
 // "The view" is three numbers: the data coordinates shown at the middle of
 // the canvas (centerX, centerY) and how many CSS pixels one data unit covers
@@ -129,6 +130,7 @@ export function createRenderer(canvas) {
   let background = readBackground(canvas);   // [r, g, b] from the CSS variable
   let autoFit = true;           // should the view keep following the data?
   let hovered = null;           // index of the point under the mouse, or null
+  let highlighted = null;       // a point to emphasize that is NOT under this canvas's mouse (setHighlight), or null
   let mouse = null;             // { clientX, clientY } while the mouse is over the canvas
   let onHover = null;           // the page's callback, set by enableInteraction
   let hoverQueued = false;      // is a hover lookup already scheduled for the next frame?
@@ -225,11 +227,14 @@ export function createRenderer(canvas) {
 
     gl.drawArrays(gl.POINTS, 0, count);                          // draw `count` points, starting at point 0
 
-    if (hovered !== null && hovered < count) {
+    // The point to emphasize: the one under this canvas's mouse, or else the
+    // one another canvas asked for (linked hover).
+    const emphasized = hovered !== null ? hovered : highlighted;
+    if (emphasized !== null && emphasized < count) {
       gl.disableVertexAttribArray(aStyle);                       // the highlight is always a filled dot,
       gl.vertexAttrib1f(aStyle, STYLE.DOT);                      // whatever the point's own style
       gl.uniform1f(uPointSize, clamp(config.hoverPointSize * pixelRatio, minPointSize, maxPointSize));   // bigger point size
-      gl.drawArrays(gl.POINTS, hovered, 1);                      // draw just the hovered point again, on top
+      gl.drawArrays(gl.POINTS, emphasized, 1);                   // draw just that point again, on top
     }
   }
 
@@ -294,6 +299,17 @@ export function createRenderer(canvas) {
     if (index === hovered) return;
     hovered = index;
     requestDraw();              // the highlight moved
+  }
+
+  // Linked hover: several canvases show the same cells, and hovering a cell
+  // in one of them should mark it in all. The canvas under the mouse finds
+  // the cell (its onHover callback) and the page passes the index to the
+  // others with this. null clears it. This canvas's own hover, if it has one,
+  // takes precedence.
+  function setHighlight(index) {
+    if (index === highlighted) return;
+    highlighted = index;
+    requestDraw();
   }
 
   function clearHover(event) {
@@ -381,7 +397,7 @@ export function createRenderer(canvas) {
   }
 
   resize();
-  return { setColors, setStyles, setPositions, draw, fitToData, resize, enableInteraction, setAutoFit, getView, setView };
+  return { setColors, setStyles, setPositions, setHighlight, draw, fitToData, resize, enableInteraction, setAutoFit, getView, setView };
 }
 
 

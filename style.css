@@ -16,6 +16,12 @@
   --color-tooltip-text: #ffffff;
   --color-tooltip-surface: #1c1c1a;
   --plot-background: #ffffff;   /* src/renderer.js reads this for the WebGL background */
+  /* The scale for "Color by neighbor preservation" on the Compare tab: one
+     hue, light to dark, lowest value first. src/compare.js reads this list
+     for the points, and the legend bar is a gradient of the same list, so
+     the two cannot disagree. The lightest step still stands out from the
+     white plot (contrast 2:1). */
+  --preservation-ramp: #84b9f3, #6aabf1, #519ced, #338ced, #257de0, #2370cd, #1b64be, #1757ac, #0f4a96, #0e3d7e;
 
   /* Fonts */
   --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -43,6 +49,7 @@
   --border-error: 1px solid var(--color-error-border);
   --focus-ring: 2px solid var(--color-accent);
   --ring-swatch-border: 2px solid var(--color-muted);   /* the legend's picture of a ring-style point */
+  --border-dashed: 1px dashed var(--color-border);       /* the outline of an empty Compare panel */
   --focus-ring-gap: 2px;
   --opacity-disabled: 0.5;
 
@@ -59,6 +66,8 @@
   --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--tab-bar-height) - var(--space-2) - var(--space-3) - var(--kl-chart-height) - var(--space-3))));
   --slider-value-width: 4ch;    /* room for the widest slider value: "10.5" or "auto" */
   --swatch-size: 12px;
+  --compare-panel-min: 220px;   /* a Compare panel is never narrower than this: four across on a laptop, one on a phone */
+  --ramp-bar-width: 120px;      /* the color bar in the Compare tab's scale legend */
   --tooltip-offset: 14px;       /* gap between the mouse and the tooltip */
 }
 
@@ -519,3 +528,120 @@ body {
     calc(var(--tooltip-y) + var(--tooltip-offset))
   );
 }
+
+
+/* ==========================================================================
+   Compare tab (src/compare.js): one panel per algorithm, then the table of
+   scores. The panels wrap by themselves: as many columns as fit.
+   ========================================================================== */
+.compare-view {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.compare-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--compare-panel-min), 100%), 1fr));
+}
+
+.compare-panel { min-width: 0; }
+
+/* Same rules as .plot-canvas: square, no padding, gestures go to the renderer. */
+.compare-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: var(--plot-background);
+  border: var(--border);
+  border-radius: var(--radius-large);
+  touch-action: none;
+  cursor: grab;
+}
+
+/* What a panel shows while its algorithm has no finished picture: the same
+   square, with a line of text and a button that opens the algorithm's tab. */
+.compare-empty {
+  display: grid;
+  gap: var(--space-3);
+  place-content: center;
+  justify-items: center;
+  aspect-ratio: 1;
+  padding: var(--space-4);
+  border: var(--border-dashed);
+  border-radius: var(--radius-large);
+  text-align: center;
+}
+
+.compare-empty-text {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;      /* an error message may hold a long file name */
+}
+
+/* The cell types in one wrapping row, above the panels. */
+.compare-legend-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+/* The scale of "Color by neighbor preservation": low label, bar, high label. */
+.ramp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-size-small);
+  color: var(--color-muted);
+}
+
+.ramp-legend-bar {
+  flex: none;
+  width: var(--ramp-bar-width);
+  height: var(--swatch-size);
+  border-radius: var(--radius-small);
+  background: linear-gradient(to right, var(--preservation-ramp));
+}
+
+/* A wide table scrolls inside its own box, never the page. */
+.table-scroll { overflow-x: auto; }
+
+.metrics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.metrics-caption {
+  padding-bottom: var(--space-2);
+  font-weight: var(--font-weight-strong);
+  text-align: left;
+}
+
+.metrics-table th,
+.metrics-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* The first column is names, not numbers. */
+.metrics-table th:first-child { text-align: left; }
+
+.metrics-unit {
+  color: var(--color-muted);
+  font-weight: normal;
+}
+
+.compare-note {
+  margin: 0;
+  max-width: var(--intro-max-width);
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+

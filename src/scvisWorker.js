@@ -36,8 +36,9 @@
 //         elbo: mean ELBO per cell over the epoch's minibatches (null in frame 0).
 //         tsne: mean t-SNE KL over them (null in frame 0 and when the term is off).
 //     { type: 'metrics', runId, trustworthiness, k }
-//         The same function, data and k as the other tabs. All cells count,
-//         held-out ones included.
+//     { type: 'preservation', runId, values, mean, k }
+//         The same functions (src/metrics.js), data and k as the other tabs.
+//         All cells count, held-out ones included.
 //     { type: 'error', runId, message }
 //
 // TensorFlow.js is loaded here and nowhere else, the first time a run starts,
@@ -47,7 +48,8 @@
 // B x B float32 tensors for the t-SNE term (1 MB each at B = 512), all freed
 // by the step. Scoring holds two N x N matrices of doubles, as in worker.js.
 
-import { squaredDistances, toRows, trustworthiness, mulberry32, randn } from './tsne.js';
+import { mulberry32, randn } from './tsne.js';
+import { scoreAndReport } from './metrics.js';
 import {
   DEFAULTS, LATENT_DIM, useTensorFlow, isTsneLossWritten, batchP, createModel, disposeModel,
   trainStep, klWeight, embedAll, scaleInput, splitHoldOut, shuffleInPlace,
@@ -58,7 +60,6 @@ import { createRunControl, readMatrix } from './runControl.js';
 // "fesm" file is the library as a single ES module, which a module worker
 // can import directly.
 const TF_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.fesm.min.js';
-const TRUST_K = 10;             // neighborhood size for the final trustworthiness score
 const HOLD_OUT_FRACTION = 0.1;  // share of the cells set aside by holdOut
 // Values of the renderer's per-point style buffer (STYLE in src/renderer.js;
 // not imported, because the renderer is page code and this is a worker).
@@ -244,18 +245,13 @@ function checkSettings(options, N) {
   return settings;
 }
 
-// Trustworthiness of the finished picture, exactly as worker.js scores t-SNE:
-// the same function from tsne.js, the full data, k = 10.
+// The scores of the finished picture, exactly as worker.js scores t-SNE: the
+// shared scoreAndReport of src/metrics.js, on the full data, at k = 10.
 async function score(control, X, Y) {
   control.status('scoring');
   if (!(await control.checkpoint())) return;
-
-  if (TRUST_K < X.length / 2) {             // the formula's own limit on k
-    const Dhigh = squaredDistances(X);
-    const Dlow = squaredDistances(toRows(Y));
-    if (!(await control.checkpoint())) return;
-    const value = trustworthiness(Dhigh, Dlow, TRUST_K);
-    control.post({ type: 'metrics', trustworthiness: value, k: TRUST_K });
-    if (!(await control.checkpoint())) return;
-  }
+  await scoreAndReport(X, Y, {
+    checkpoint: () => control.checkpoint(),
+    post: (message, transfer) => control.post(message, transfer),
+  });
 }

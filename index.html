@@ -56,6 +56,36 @@
           <p class="legend-ring is-hidden"><span class="legend-swatch legend-swatch-ring"></span><span class="legend-ring-text"></span></p>
         </section>
       </div>
+
+      <!-- The Compare tab's view, shown in place of the grid above. src/compare.js fills it. -->
+      <div class="compare-view is-hidden">
+        <div class="toggle">
+          <label class="toggle-label"><input class="toggle-input compare-color-toggle" type="checkbox" aria-describedby="compare-color-hint">Color by neighbor preservation</label>
+          <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its 10 nearest neighbors in the data are still among its 10 nearest in that picture.</p>
+        </div>
+
+        <ul class="legend-list compare-legend-list" aria-label="Cell types"><!-- built by main.js from data/meta.json --></ul>
+        <!-- The color scale of the toggle above: a bar from "none kept" to "all kept". -->
+        <p class="ramp-legend is-hidden"><span>0 of 10 neighbors kept</span><span class="ramp-legend-bar"></span><span>all 10 kept</span></p>
+
+        <div class="compare-grid"><!-- one panel per algorithm, built by compare.js --></div>
+
+        <div class="table-scroll">
+          <table class="metrics-table">
+            <caption class="metrics-caption">Scores of the pictures above</caption>
+            <thead>
+              <tr>
+                <th scope="col">Algorithm</th>
+                <th scope="col">Trustworthiness <span class="metrics-unit">(k = 10)</span></th>
+                <th scope="col">Neighbors kept <span class="metrics-unit">(mean, k = 10)</span></th>
+                <th scope="col">Runtime</th>
+              </tr>
+            </thead>
+            <tbody class="metrics-body"><!-- one row per algorithm, built by compare.js --></tbody>
+          </table>
+        </div>
+        <p class="compare-note">Trustworthiness is 1 when every cell's 10 nearest neighbors in the picture are also among its 10 nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its 10 nearest in the data, the share still among its 10 nearest in the picture, averaged over cells. Both are measured against the 50 principal components, for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js.</p>
+      </div>
     </div>
   </main>
 
