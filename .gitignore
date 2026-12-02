@@ -6,3 +6,6 @@ node_modules/
 .vscode/
 .idea/
 prep/cache/
+# What the end-to-end tests (npm run e2e) leave behind.
+test-results/
+playwright-report/

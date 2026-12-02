@@ -40,7 +40,7 @@ import { labelsOfSniff } from './ingest.js';
 import { filesFromDataTransfer } from './parsers/files.js';
 import {
   TABLE_CONTROLS, SIZE_CONTROLS, ROLES, PHASE_LABELS, SAMPLE_FILES, NO_LABELS,
-  defaultCap, capText, capWarning, rolesFromPlan, rolesForOrientation, planFromForm, editableColumns, previewColumns,
+  defaultCap, capText, capWarning, rolesForOrientation, planFromForm, editableColumns, previewColumns,
   labelSummary, optionsFromForm,
 } from './uploadPlan.js';
 
