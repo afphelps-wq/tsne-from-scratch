@@ -16,7 +16,7 @@
 // and the font are not here: they come from style.css (see readStyle).
 export const config = {
   headroom: 1.1,                    // top of the Y axis = largest KL so far x this
-  lineWidth: 2,                     // the KL line
+  lineWidth: 2,                     // the KL line, unless style.css sets --chart-line-width
   dotRadius: 3,                     // the dot on the newest point
   gap: 4,                           // space between a mark and its text
   markerDash: [4, 4],               // the marker line: 4 pixels on, 4 off
@@ -24,6 +24,8 @@ export const config = {
   axisVariable: '--color-border',
   textVariable: '--color-text',
   mutedVariable: '--color-muted',
+  markerVariable: '--chart-marker-color',     // the marker line; the muted color if it is not set
+  lineWidthVariable: '--chart-line-width',    // the KL line's thickness in pixels
 };
 
 export function createKlChart(canvas, { iterations = 1000, marker = null } = {}) {
@@ -97,7 +99,7 @@ export function createKlChart(canvas, { iterations = 1000, marker = null } = {})
     // The marker: a dashed vertical line, with its label above the plot area.
     if (marker && marker.iter >= 0 && marker.iter <= iterations) {
       const x = at(marker.iter, 0).x;
-      context.strokeStyle = style.muted;
+      context.strokeStyle = style.marker;
       context.setLineDash(config.markerDash);
       context.beginPath();
       context.moveTo(crisp(x), corner.y);
@@ -105,7 +107,8 @@ export function createKlChart(canvas, { iterations = 1000, marker = null } = {})
       context.stroke();
       context.setLineDash([]);
       // Start the label at the line, unless that would run off the right edge.
-      const labelX = Math.max(0, Math.min(x, cssWidth - context.measureText(marker.label).width));
+      const label = style.uppercase ? marker.label.toUpperCase() : marker.label;   // measured as it will be drawn
+      const labelX = Math.max(0, Math.min(x, cssWidth - context.measureText(label).width));
       text(marker.label, labelX, corner.y - config.gap, 'left', 'bottom');
     }
 
@@ -113,7 +116,7 @@ export function createKlChart(canvas, { iterations = 1000, marker = null } = {})
 
     // The KL line, oldest point to newest.
     context.strokeStyle = style.line;
-    context.lineWidth = config.lineWidth;
+    context.lineWidth = style.lineWidth;
     context.lineJoin = 'round';
     context.beginPath();
     for (const { iter, kl } of points) {
@@ -136,7 +139,8 @@ export function createKlChart(canvas, { iterations = 1000, marker = null } = {})
   function text(string, x, y, align, baseline) {
     context.textAlign = align;
     context.textBaseline = baseline;
-    context.fillText(string, x, y);
+    // Canvas text ignores CSS text-transform, so it is applied here.
+    context.fillText(style.uppercase ? string.toUpperCase() : string, x, y);
   }
 
   resize();
@@ -189,8 +193,9 @@ function crisp(value) {
   return Math.round(value) + 0.5;
 }
 
-// Colors and font come from CSS, so restyling never means editing this file.
-// Canvas 2D takes CSS color text as it is, so there is nothing to convert.
+// Colors, font, letter case and line thickness come from CSS, so restyling
+// never means editing this file. Canvas 2D takes CSS color text as it is, so
+// there is nothing to convert.
 function readStyle(canvas) {
   const computed = getComputedStyle(canvas);
   const color = (variable) => computed.getPropertyValue(variable).trim() || computed.color;
@@ -199,6 +204,9 @@ function readStyle(canvas) {
     axis: color(config.axisVariable),
     text: color(config.textVariable),
     muted: color(config.mutedVariable),
+    marker: computed.getPropertyValue(config.markerVariable).trim() || color(config.mutedVariable),
+    lineWidth: parseFloat(computed.getPropertyValue(config.lineWidthVariable)) || config.lineWidth,
+    uppercase: computed.textTransform === 'uppercase',   // text-transform on the canvas, applied when text is drawn
     font: `${computed.fontSize} ${computed.fontFamily}`,   // the canvas's own font, set in style.css
     fontSize: parseFloat(computed.fontSize),
   };

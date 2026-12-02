@@ -43,7 +43,7 @@ import { foldCategories } from './palette.js';
 import {
   csrFromTriplets, csrFromDense, csrSelectColumns, qcFilter, defaultMinGenes, normalizeLog1p, selectGenes,
   scaleDense, createRandomizedPCA, choosePowerIters, centerColumns, looksLikeCounts, subsample, describeSubsample,
-  kmeans, MAX_COLUMNS,
+  countCategories, kmeans, MAX_COLUMNS,
 } from './preprocess.js';
 import { ParseError, nameOf } from './parsers/bytes.js';
 import { load10x, parseBarcodes, parseFeatures } from './parsers/mtx.js';
@@ -212,7 +212,7 @@ export async function ingest(files, plan = null, options = {}, hooks = {}) {
   const context = {
     settings,
     notes: [],
-    fallbacks: [],                       // the (YOU WRITE) functions whose stand-in was used
+    fallbacks: [],                       // functions that are stubs (again) and whose stand-in was used
     memory: createMemoryMeter(),
     status: (phase, progress = null) => { if (hooks.status) hooks.status(phase, progress); },
     signal: hooks.signal || null,
@@ -276,7 +276,9 @@ function chooseCells(n, labels, context) {
   if (n <= cap) return null;
   const strata = context.settings.cluster ? null : strataOf(labels, context.settings);   // clustering comes later: nothing to stratify by yet
   const kept = subsample(n, cap, { seed, strataCodes: strata ? strata.codes : null });
-  const described = describeSubsample(n, kept.length, { seed, stratifiedBy: strata ? strata.name : null });
+  const described = describeSubsample(n, kept.length, {
+    seed, stratifiedBy: strata ? strata.name : null, categories: strata ? countCategories(strata.codes) : null,
+  });
   context.notes.push(described.note);
   if (described.fallback) context.fallbacks.push('stratifiedSubsample (uniform sampling instead)');
   return kept;

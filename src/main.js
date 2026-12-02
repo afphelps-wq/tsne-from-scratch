@@ -91,6 +91,8 @@ const dom = {
   datasetTitle: document.querySelector('.dataset-title'),
   datasetDetail: document.querySelector('.dataset-detail'),
   datasetActions: document.querySelector('.dataset-actions'),
+  topReadoutName: document.querySelector('.top-readout-name'),     // the top bar's copy of the dataset's name
+  topReadoutCells: document.querySelector('.top-readout-cells'),   // ... and of its number of cells
   tabBar: document.querySelector('.tab-bar'),
   tabNote: document.querySelector('.tab-note'),
   tabPanel: document.querySelector('.tab-panel'),
@@ -240,7 +242,10 @@ async function init() {
     active.worker.postMessage({ type: active.phase === 'paused' ? 'resume' : 'pause' });
   });
 
-  window.addEventListener('hashchange', () => activate(tabFromHash()));
+  window.addEventListener('hashchange', () => {
+    activate(tabFromHash());
+    revealTab();
+  });
   const first = tabFromHash();
   activate(first);                                   // the tab's controls appear at once, before any download
 
@@ -326,13 +331,30 @@ function selectTabButton(selected) {
   dom.tabPanel.setAttribute('aria-labelledby', selected.id);
 }
 
-// The tab the URL names (an algorithm's state, or COMPARE), or the first tab
-// when the hash is empty, unknown, or names a tab the current dataset cannot run.
+// A link elsewhere on the page can name a tab (the Results section's
+// "Compare all four" is index.html#compare). The tab is opened by the
+// hashchange above; this brings the playground into view if the link was
+// followed from a part of the page where the tab bar cannot be seen.
+function revealTab() {
+  const id = location.hash.slice(1);
+  if (id !== COMPARE.id && !tabs.has(id)) return;    // a section link: the browser scrolls to it by itself
+  const { top, bottom } = dom.tabBar.getBoundingClientRect();
+  if (bottom < 0 || top > window.innerHeight) dom.tabBar.scrollIntoView({ block: 'start' });
+}
+
+// The tab the URL names (an algorithm's state, or COMPARE); the first tab
+// the dataset can run when it names one that it cannot; and the tab already
+// on screen when the hash is empty or names something that is not a tab.
 function tabFromHash() {
   const id = location.hash.slice(1);
   if (id === COMPARE.id) return COMPARE;
   const named = tabs.get(id);
-  return named && !named.unavailable ? named : firstAvailableTab();
+  if (named) return named.unavailable ? firstAvailableTab() : named;
+  // Not a tab's name: the page's own section links (#playground and the
+  // like) change the hash too. They must not switch tabs, so the tab on
+  // screen stays; on a first visit that is the first tab.
+  if (comparing) return COMPARE;
+  return active || firstAvailableTab();
 }
 
 // The first tab the current dataset can run. (There always is one: t-SNE
@@ -608,6 +630,8 @@ function showDataset() {
   const { title, detail } = describeDataset(ds);
   dom.datasetTitle.textContent = title;
   dom.datasetDetail.textContent = detail;
+  dom.topReadoutName.textContent = ds.name;
+  dom.topReadoutCells.textContent = ds.n.toLocaleString('en-US');
   for (const action of DATASET_ACTIONS) datasetButtons.get(action.id).classList.toggle('is-hidden', !action.showFor(ds));
 
   // "Color by": every label column, and "one color". The built-in data has

@@ -13,7 +13,7 @@ import {
   geneMoments, highlyVariableGenes, varianceRanking, selectGenes,
   scaleDense, createRandomizedPCA, randomizedPCA, choosePowerIters,
   centerColumns, numericToPca, looksLikeCounts, MAX_COLUMNS, MIN_COUNT_COLUMNS,
-  subsample, stratifiedSubsample, describeSubsample, kmeans,
+  subsample, stratifiedSubsample, countCategories, describeSubsample, kmeans,
 } from '../src/preprocess.js';
 
 const fixture = (path) => new URL(`./fixtures/${path}`, import.meta.url);
@@ -347,6 +347,54 @@ test('highlyVariableGenes returns every usable gene when asked for more than the
   assert.ok(genes.length <= log.nCols);
   assert.ok(genes.length >= 0.9 * log.nCols, 'nearly every gene has a normalized dispersion');
   assert.equal(new Set(genes).size, genes.length);
+});
+
+test('highlyVariableGenes: a gene alone in its bin scores 1 (so such genes tie, and go by column), and a gene no cell expresses is never returned', TODO_HVG, () => {
+  // Column 0: counts 1, 0, 3 (a low level). Column 1: no cell has it.
+  // Column 2: counts 100, 300, 200 (a high level). Column 3: 9, 0, 0.
+  // The three expressed genes have levels ln(1 + mean) of about 0.85, 5.3
+  // and 1.4, far enough apart that each is alone in one of the 20 bins.
+  const log = csrOf([[1, 0, 100, 9], [0, 0, 300, 0], [3, 0, 200, 0]].map((row) => row.map(Math.log1p)), Float32Array);
+  assert.deepEqual(Array.from(highlyVariableGenes(log, 10)), [0, 2, 3], 'all score exactly 1: column order');
+  assert.deepEqual(Array.from(highlyVariableGenes(log, 2)), [0, 2]);
+  assert.deepEqual(Array.from(highlyVariableGenes(log, 0)), []);
+  // A matrix without genes, and a request that is not a whole number.
+  const empty = { nRows: 3, nCols: 0, nnz: 0, indptr: new Uint32Array(4), indices: new Uint16Array(0), data: new Float32Array(0) };
+  assert.deepEqual(Array.from(highlyVariableGenes(empty, 5)), []);
+  assert.throws(() => highlyVariableGenes(log, 1.5), /nTop must be a whole number of genes, got 1.5/);
+  assert.throws(() => highlyVariableGenes(log, -1), RangeError);
+});
+
+test("highlyVariableGenes scores a gene against the genes of its own bin: a z-score of the log dispersions", TODO_HVG, () => {
+  // 6 cells. Columns 0 to 23: counts 10 - s, 10 + s, 10 - s, 10 + s, 10, 10
+  // with s = (j + 1) / 8, so every gene has mean 10 and variance 4 s^2 / 5:
+  // the same level, more spread the larger j is. Column 24 (counts 3 in one
+  // cell) and column 25 (thousands) are far below and far above, so that
+  // the 20 bins are wide and the 24 genes fall well inside one of them
+  // (level ln 11 = 2.40, in the bin from 2.21 to 2.56).
+  const table = Array.from({ length: 6 }, () => new Array(26).fill(0));
+  const spreads = Array.from({ length: 24 }, (_, j) => (j + 1) / 8);
+  spreads.forEach((s, j) => [10 - s, 10 + s, 10 - s, 10 + s, 10, 10].forEach((count, cell) => { table[cell][j] = count; }));
+  table[0][24] = 3;
+  [1000, 3000, 2000, 2500, 1500, 2000].forEach((count, cell) => { table[cell][25] = count; });
+  const genes = Array.from(highlyVariableGenes(csrOf(table.map((row) => row.map(Math.log1p)), Float32Array), 26));
+  assert.equal(genes.length, 26);
+
+  // Within the bin, a larger variance is a larger score: 23 first, 0 last.
+  assert.deepEqual(genes.filter((gene) => gene < 24), Array.from({ length: 24 }, (_, at) => 23 - at));
+
+  // The score, worked out here: dispersion = ln(variance / mean) = ln(0.08 s^2),
+  // minus the average of the 24, over their standard deviation (n - 1).
+  const dispersions = spreads.map((s) => Math.log(0.08 * s * s));
+  const average = dispersions.reduce((a, b) => a + b) / 24;
+  const deviation = Math.sqrt(dispersions.reduce((a, d) => a + (d - average) ** 2, 0) / 23);
+  const scores = dispersions.map((d) => (d - average) / deviation);
+  assert.ok(scores.every((score) => Math.abs(score - 1) > 0.01), 'no gene of the example scores close enough to 1 for rounding to decide');
+  // Columns 24 and 25 are each alone in a bin and score exactly 1: they come
+  // after every gene that scores above 1, in column order.
+  const above = scores.filter((score) => score > 1).length;
+  assert.equal(above, 2, 'the two most spread genes score above 1');
+  assert.deepEqual(genes.slice(above, above + 2), [24, 25]);
 });
 
 test('varianceRanking: largest variance of the log values first, ties by column, constant genes left out', () => {
@@ -786,6 +834,70 @@ test('stratifiedSubsample is decided by the seed: same seed same cells, another 
   const kept = stratifiedSubsample(gappy, 30, 1);
   assert.equal(kept.length, 30);
   assert.equal(kept.filter((row) => gappy[row] === 5).length, 10);
+});
+
+// Category k for sizes[k] cells, block after block; and how many cells of
+// each category a sample kept.
+const blocks = (sizes) => Int32Array.from(sizes.flatMap((size, code) => new Array(size).fill(code)));
+const keptPerCategory = (strata, kept, c) => {
+  const out = new Array(c).fill(0);
+  for (const row of kept) out[strata[row]] += 1;
+  return out;
+};
+
+test('stratifiedSubsample: how many cells each category keeps, on examples worked out by hand', TODO_STRATIFIED, () => {
+  const allocation = (sizes, cap) => {
+    const strata = blocks(sizes);
+    return keptPerCategory(strata, stratifiedSubsample(strata, cap, 3), sizes.length);
+  };
+  assert.deepEqual(allocation([50, 30, 20], 10), [5, 3, 2], 'shares that are whole numbers');
+  assert.deepEqual(allocation([5, 3, 2], 7), [4, 2, 1], 'shares 3.5, 2.1, 1.4: the cell left over goes to the largest fractional part');
+  assert.deepEqual(allocation([3, 3], 3), [2, 1], 'a tie goes to the lower category number');
+  assert.deepEqual(allocation([6, 3, 1], 5), [3, 1, 1], 'shares 3, 1.5, 0.5: the third is raised to 1, which uses up the half cell the second was owed');
+  assert.deepEqual(allocation([8, 46, 46], 10), [1, 5, 4], 'shares 0.8, 4.6, 4.6: the category raised to 1 is not given a second cell');
+  assert.deepEqual(allocation([1, 1, 1, 1, 48, 48], 10), [1, 1, 1, 1, 3, 3], 'four raised to 1 make two too many: one is taken back from each large category');
+  assert.deepEqual(allocation([1, 1, 1, 1, 1, 1, 1, 1, 1, 991], 10), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 'nine raised to 1: the large category gives back 8');
+  assert.deepEqual(allocation([0, 40, 0, 60], 5), [0, 2, 0, 3], 'category numbers that no cell has');
+});
+
+test('stratifiedSubsample: what it refuses, and the case with nothing to choose', TODO_STRATIFIED, () => {
+  assert.throws(() => stratifiedSubsample(blocks([2, 2, 2]), 2, 1), /cannot keep one cell of each of 3 categories in a sample of 2 cells/);
+  assert.throws(() => stratifiedSubsample(Int32Array.from([0, -1, 0]), 2, 1), /cell 1 has category -1/);
+  assert.throws(() => stratifiedSubsample(blocks([5, 5]), 0, 1), /cap must be a positive whole number, got 0/);
+  assert.deepEqual(Array.from(stratifiedSubsample(blocks([2, 3]), 5, 1)), [0, 1, 2, 3, 4], 'cap = n: every cell');
+  assert.deepEqual(Array.from(stratifiedSubsample(blocks([2, 3]), 9, 1)), [0, 1, 2, 3, 4], 'cap above n: every cell, not 9');
+});
+
+test('stratifiedSubsample picks the cells of a category uniformly: over many seeds each cell is kept about equally often', TODO_STRATIFIED, () => {
+  // 20 cells of category 0 and 10 of category 1, interleaved. 6 are kept: 4
+  // and 2, so every cell should be kept with probability 0.2.
+  const strata = Int32Array.from({ length: 30 }, (_, i) => (i % 3 === 2 ? 1 : 0));
+  const times = new Array(30).fill(0);
+  const seeds = 4000;
+  for (let seed = 0; seed < seeds; seed++) for (const row of stratifiedSubsample(strata, 6, seed)) times[row] += 1;
+  // 4,000 samples at probability 0.2: 800 expected, standard deviation 25.3.
+  times.forEach((count, row) => assert.ok(Math.abs(count - 800) < 5 * 25.3, `cell ${row} was kept ${count} times in ${seeds} samples`));
+});
+
+test('with more categories than cells to keep, subsample is uniform and describeSubsample says why', () => {
+  const strata = Int32Array.from({ length: 500 }, (_, i) => i % 250);       // 250 categories of 2 cells each
+  assert.equal(countCategories(strata), 250);
+  assert.equal(countCategories(Int32Array.from([4, 4, 9])), 2, 'numbers that no cell has are not counted');
+  assert.equal(countCategories(new Int32Array(0)), 0);
+  assert.deepEqual(subsample(500, 100, { seed: 5, strataCodes: strata }), subsample(500, 100, { seed: 5 }),
+    'one cell of each of 250 categories does not fit in 100: the plain uniform sample');
+  const described = describeSubsample(500, 100, { seed: 5, stratifiedBy: 'clone', categories: 250 });
+  assert.equal(described.fallback, STRATIFIED_STUBBED);
+  assert.equal(described.note, STRATIFIED_STUBBED
+    ? 'Subsampled 500 -> 100 cells (seed 5, uniform: stratifiedSubsample not written yet).'
+    : 'Subsampled 500 -> 100 cells (seed 5, uniform: "clone" has 250 categories, too many to keep one cell of each).');
+  if (!STRATIFIED_STUBBED) {
+    // As many categories as cells kept still fits: exactly one of each.
+    const kept = subsample(500, 250, { seed: 5, strataCodes: strata });
+    assert.equal(new Set(Array.from(kept, (row) => strata[row])).size, 250);
+    assert.equal(describeSubsample(500, 250, { seed: 5, stratifiedBy: 'clone', categories: 250 }).note,
+      'Subsampled 500 -> 250 cells (seed 5, stratified by "clone").');
+  }
 });
 
 test('describeSubsample says what was done, and whether stratifying was available', () => {

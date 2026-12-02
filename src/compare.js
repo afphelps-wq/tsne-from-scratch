@@ -87,7 +87,7 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
     const section = element('section', 'compare-panel');
     section.setAttribute('aria-labelledby', title.id);
     section.append(title, canvas, empty);
-    return { id, label, section, canvas, empty, message, button, renderer: null, shown: null };
+    return { id, label, section, title, canvas, empty, message, button, renderer: null, shown: null };
   }
 
   // One row of the scores table.
@@ -141,6 +141,8 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
       panel.empty.classList.toggle('is-hidden', Boolean(result));
       panel.message.textContent = result ? '' : message;
       panel.button.textContent = result ? '' : action;
+      // The score for the panel's label strip: style.css prints data-trust after the name.
+      panel.title.dataset.trust = result && result.trustworthiness !== null ? result.trustworthiness.toFixed(3) : '';
       panel.button.classList.toggle('is-hidden', !action);   // an algorithm the dataset cannot run: nothing to press
 
       const row = rows[at];

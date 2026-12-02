@@ -294,7 +294,8 @@ Deviations from scanpy, all on purpose:
 2. **The gene threshold for narrow tables.** `min_genes` is 200, lowered to a tenth of the number of genes when the data has fewer than 2,000 genes (`defaultMinGenes`). A 500-gene table would otherwise lose most of its cells.
 3. **PCA** is randomized subspace iteration (Halko, Martinsson & Tropp 2011, Algorithms 4.4 and 5.1), not ARPACK. The number of power iterations is 10 for small data and 4 at 5,000 cells x 2,000 genes (`choosePowerIters`). On the fixture, the first five components match scanpy's with a cosine above 0.9999 and the variance ratios within 1e-3.
 4. **Sign of the components.** Each is flipped so that its largest loading is positive, which is also what scanpy (through scikit-learn) does.
-5. **Subsampling and k-means** have no counterpart in the scanpy workflow.
+5. **Highly variable genes.** Exactly 2,000 are returned; scanpy returns more when values tie at the cutoff. The logarithm is undone in 64-bit arithmetic where scanpy uses 32. On the fixture the result is scanpy's 2,000 genes, each at the same rank.
+6. **Subsampling and k-means** have no counterpart in the scanpy workflow. In proportion to a label column means: each category keeps its share of the cells, rounded by the largest-remainder method, and at least one cell. If the column has more categories than cells are kept, one of each is impossible; the sample is then uniform, and the notes say so.
 
 The Dataset keeps the **raw counts of the selected genes only**, most variable first, with each cell's library size: the same layout and meaning as `counts2000.bin` and `genes2000.json` above, so the ZIFA tab reads uploaded counts exactly as it reads PBMC3k's (it takes the first 500 columns, or all of them if there are fewer).
 
@@ -306,13 +307,13 @@ Nothing is normalized. With at most 50 columns, each column has its mean subtrac
 
 Everything above that actually happened to a dataset is written, in sentences, in "About this dataset" under the legend: what was read, what the metadata join matched, how many cells were subsampled and how, what the quality filter removed, how genes were selected, what the PCA kept, and an estimate of peak memory.
 
-### Functions left for the author, and their stand-ins
+### Functions first left for the author, and their stand-ins
 
-Two functions of `src/preprocess.js` are marked (YOU WRITE). Until they are written the page uses a stand-in and says so in the notes:
+Two functions of `src/preprocess.js`, `highlyVariableGenes` and `stratifiedSubsample`, were marked (YOU WRITE) and began as stubs. Both are written now, by Claude at the author's request; the header of each says so. The stand-ins they had are still in the code: if either body is ever `throw new Error('TODO: implement')` again, the page uses its stand-in and says so in the notes:
 
 | Function | Stand-in | Note shown |
 | --- | --- | --- |
 | `highlyVariableGenes` | `varianceRanking`: genes ranked by the variance of their log-normalized values | "Gene selection: simple variance ranking (highlyVariableGenes not written yet)." |
 | `stratifiedSubsample` | uniform sampling | "Subsampled ... (seed 42, uniform: stratifiedSubsample not written yet)." |
 
-The variance ranking is a different selection, not an approximation of the Seurat one: on the fixture the two share 932 of 2,000 genes.
+The variance ranking is a different selection, not an approximation of the Seurat one: on the fixture it shares 932 of 2,000 genes with scanpy, where `highlyVariableGenes` returns all 2,000.

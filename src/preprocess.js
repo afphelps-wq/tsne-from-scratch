@@ -17,7 +17,7 @@
 //   sc.pp.normalize_total(target_sum=1e4)       normalizeLog1p
 //   sc.pp.log1p                                 normalizeLog1p
 //   sc.pp.highly_variable_genes(flavor='seurat', n_top_genes=2000)
-//                                               highlyVariableGenes  (YOU WRITE)
+//                                               highlyVariableGenes
 //   sc.pp.scale(max_value=10)                   scaleDense
 //   sc.tl.pca(n_comps=50)                       randomizedPCA
 //
@@ -41,9 +41,9 @@
 //   3. Sign of the components. An eigenvector is only defined up to its sign.
 //      scanpy flips each one so that its largest loading in absolute value is
 //      positive (sklearn's svd_flip); randomizedPCA does the same.
-//   4. While highlyVariableGenes is a stub, genes are ranked by the plain
-//      variance of the log-normalized values instead (selectGenes says so in
-//      its note).
+//   4. Highly variable genes: exactly nTop are returned, where scanpy
+//      returns more when values tie at the cutoff (highlyVariableGenes lists
+//      this and one difference in rounding).
 //
 // The matrix types used throughout:
 //   CSR ("compressed sparse row"), cells as rows, genes as columns:
@@ -450,14 +450,16 @@ export function geneMoments({ nRows, nCols, nnz, indices, data }, undoLog = fals
   return { mean, variance };
 }
 
-// highlyVariableGenes(logCsr, nTop)                                  (YOU WRITE)
+// highlyVariableGenes(logCsr, nTop)
+// (Originally marked "YOU WRITE" for the author. Implemented by Claude on
+// 2026-12-02 at the author's request.)
 // What it is for: picks the genes that differ most from cell to cell, which
 //   are the ones that tell cell types apart. A gene that every cell expresses
 //   at the same level says nothing about which cell is which; and plain
 //   variance is no good as a measure, because strongly expressed genes have
 //   a large variance whatever they do. So each gene is compared only with
 //   genes of a similar average level.
-// Method: the "Seurat" flavor, exactly as
+// Method: the "Seurat" flavor, as
 //   sc.pp.highly_variable_genes(adata, flavor='seurat', n_top_genes=nTop)
 //   (Satija et al. 2015, Nature Biotechnology 33:495; scanpy's
 //   _highly_variable_genes_single_batch):
@@ -468,38 +470,121 @@ export function geneMoments({ nRows, nCols, nnz, indices, data }, undoLog = fals
 //        divide by 0). dispersion = variance / mean.
 //     3. Take logs of both: a dispersion of exactly 0 becomes NaN ("not
 //        available"), otherwise dispersion = ln(dispersion); and
-//        mean = ln(1 + mean).
-//     4. Sort the genes into 20 bins of equal width by that mean, as
-//        pandas.cut(mean, bins=20) does: the edges are evenly spaced from
-//        the smallest mean to the largest, the lowest edge is moved down by
-//        0.1% of the range so that the smallest mean falls inside, and a
-//        gene belongs to bin b when edge[b] < mean <= edge[b + 1].
+//        level = ln(1 + mean).
+//     4. Sort the genes into 20 bins of equal width by that level, as
+//        pandas.cut(level, bins=20) does: the edges are evenly spaced from
+//        the smallest level to the largest, the lowest edge is moved down by
+//        0.1% of the range so that the smallest level falls inside, and a
+//        gene belongs to bin b when edge[b] < level <= edge[b + 1].
 //     5. Within each bin, the average and the standard deviation (n - 1) of
-//        the dispersions that are not NaN. A bin with a single gene has no
-//        standard deviation; scanpy then sets that gene's normalized
+//        the dispersions that are not NaN. A bin with a single such gene has
+//        no standard deviation; scanpy then sets that gene's normalized
 //        dispersion to 1 (deviation := average, average := 0).
 //     6. normalized dispersion = (dispersion - bin average) / bin deviation:
 //        a z-score among genes of similar expression.
-//     7. Rank by normalized dispersion, largest first, NaN last, and return
-//        the first nTop. (scanpy returns the genes at or above the nTop-th
-//        value, so it can return more than nTop when values tie; return
-//        exactly nTop, taking tied genes in order of their column number.)
+//     7. Rank by normalized dispersion, largest first, and return the first
+//        nTop. A gene whose normalized dispersion is NaN is never returned.
+// Deviations from scanpy:
+//   - Ties. scanpy keeps every gene at or above the nTop-th value, so it
+//     returns more than nTop when values tie there. This returns exactly
+//     nTop, taking tied genes in order of their column number.
+//   - Precision. scanpy undoes the logarithm in 32-bit floats; here expm1 is
+//     worked out in 64 bits from the stored 32-bit values. The moments agree
+//     to about 7 digits, which is enough to move a gene that sits exactly on
+//     a bin edge or on the cutoff, and nothing else.
+//   - Library size (point 1 at the top of this file) changes the input by a
+//     few counts per cell, before this function is called.
+//   On the 277-cell fixture this returns scanpy's 2,000 genes, every one at
+//   the same rank (test/preprocess.test.js asks for 95% of them, and for 90
+//   of the first 100).
 // Input:  logCsr = CSR of ln(1 + CP10k) values (normalizeLog1p), cells as rows.
-//         nTop   = how many genes to return. If the matrix has fewer genes
-//                  with a normalized dispersion that is not NaN, return those.
+//         nTop   = how many genes to return, a whole number. If fewer genes
+//                  have a normalized dispersion that is not NaN, those are
+//                  returned.
 // Output: Int32Array of column numbers, most variable first, no repeats.
-// Cost:   must be O(nnz + G log G) time for G genes (the log G is the final
-//         sort) and O(G) memory: the matrix is never made dense.
-// While this throws, selectGenes (below) ranks the genes by plain variance
-// of the log values and says so in the dataset's notes.
-// eslint-disable-next-line no-unused-vars
+// Cost:   O(nnz + G log G) time for G genes (the log G is the final sort)
+//         and O(G) memory: the matrix is never made dense.
+// If this is ever a stub again (a body that throws 'TODO: implement'),
+// selectGenes (below) ranks the genes by plain variance of the log values
+// and says so in the dataset's notes.
+const HVG_BINS = 20;            // scanpy's default n_bins
 export function highlyVariableGenes(logCsr, nTop = 2000) {
-  throw new Error('TODO: implement');
+  if (!(Number.isInteger(nTop) && nTop >= 0)) throw new RangeError(`nTop must be a whole number of genes, got ${nTop}`);
+  const G = logCsr.nCols;
+
+  // --- steps 1 to 3: each gene's level and log dispersion
+  const { mean, variance } = geneMoments(logCsr, true);
+  const level = new Float64Array(G);
+  const dispersion = new Float64Array(G);
+  let lowest = Infinity, highest = -Infinity;
+  for (let j = 0; j < G; j++) {
+    const m = mean[j] === 0 ? 1e-12 : mean[j];
+    const ratio = variance[j] / m;
+    dispersion[j] = ratio === 0 ? NaN : Math.log(ratio);   // the log of a negative ratio is NaN too
+    level[j] = Math.log1p(m);
+    if (level[j] < lowest) lowest = level[j];
+    if (level[j] > highest) highest = level[j];
+  }
+  if (!(lowest <= highest)) return new Int32Array(0);       // no gene at all (or no level that is a number)
+
+  // --- step 4: the 21 edges of the 20 bins, computed as numpy.linspace does
+  //     (lowest + b x step, the last edge set to `highest` exactly)
+  const range = highest - lowest;
+  const step = range / HVG_BINS;
+  const edges = new Float64Array(HVG_BINS + 1);
+  for (let b = 0; b <= HVG_BINS; b++) edges[b] = lowest + b * step;
+  edges[HVG_BINS] = highest;
+  edges[0] -= 0.001 * range;
+
+  // --- step 5: per bin, how many usable genes, their average and deviation.
+  //     Two passes (the average first, then the squared distances from it),
+  //     which loses fewer digits than "sum of squares minus square of sum".
+  const binOf = new Int32Array(G);
+  const count = new Int32Array(HVG_BINS);
+  const average = new Float64Array(HVG_BINS);
+  const deviation = new Float64Array(HVG_BINS);
+  for (let j = 0; j < G; j++) {
+    // The bin is the number of edges below the level, minus 1 (a binary
+    // search over the edges, as pandas' searchsorted(side='left')). When
+    // every gene has the same level, the range is 0 and all share bin 0.
+    let low = 0, high = HVG_BINS + 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (edges[middle] < level[j]) low = middle + 1; else high = middle;
+    }
+    const b = Math.min(HVG_BINS - 1, Math.max(0, low - 1));
+    binOf[j] = b;
+    if (!Number.isNaN(dispersion[j])) { count[b] += 1; average[b] += dispersion[j]; }
+  }
+  for (let b = 0; b < HVG_BINS; b++) average[b] /= count[b];          // NaN for a bin without a usable gene; never read
+  for (let j = 0; j < G; j++) {
+    if (Number.isNaN(dispersion[j])) continue;
+    const distance = dispersion[j] - average[binOf[j]];
+    deviation[binOf[j]] += distance * distance;
+  }
+  for (let b = 0; b < HVG_BINS; b++) {
+    if (count[b] === 1) { deviation[b] = average[b]; average[b] = 0; }   // scanpy's rule: that one gene scores 1
+    else deviation[b] = Math.sqrt(deviation[b] / (count[b] - 1));
+  }
+
+  // --- steps 6 and 7: the z-score within the bin, and the ranking
+  const normalized = new Float64Array(G);
+  let usable = 0;
+  for (let j = 0; j < G; j++) {
+    normalized[j] = (dispersion[j] - average[binOf[j]]) / deviation[binOf[j]];
+    if (!Number.isNaN(normalized[j])) usable += 1;
+  }
+  const order = new Int32Array(usable);
+  for (let j = 0, at = 0; j < G; j++) if (!Number.isNaN(normalized[j])) order[at++] = j;
+  // Largest first; equal values (and the NaN that Infinity - Infinity gives) in column order.
+  order.sort((a, b) => normalized[b] - normalized[a] || a - b);
+  return order.slice(0, Math.min(nTop, usable));
 }
 
 // varianceRanking(logCsr, nTop)
-// What it is for: the stand-in for highlyVariableGenes while that is a stub:
-//   the nTop genes with the largest variance of the log-normalized values.
+// What it is for: the stand-in selectGenes falls back on if
+//   highlyVariableGenes is ever a stub again: the nTop genes with the
+//   largest variance of the log-normalized values.
 //   Simple, and a different choice, not an approximation of the same one:
 //   plain variance leans toward genes that are expressed at a high level,
 //   whereas the Seurat method compares each gene only with genes of a
@@ -520,8 +605,10 @@ export function varianceRanking(logCsr, nTop = 2000) {
 
 // selectGenes(logCsr, nTop)
 // What it is for: the one function the pipeline calls to choose its genes. It
-//   uses highlyVariableGenes when that is written and varianceRanking when it
-//   is not, and reports which in a sentence for the page.
+//   uses highlyVariableGenes, and reports that in a sentence for the page.
+//   highlyVariableGenes began as a function left for the author to write;
+//   should its body ever be 'TODO: implement' again, this uses
+//   varianceRanking instead and the sentence says so.
 // Input:  as highlyVariableGenes.
 // Output: { genes: Int32Array (most variable first),
 //           fallback: true if the stand-in was used,
@@ -1048,13 +1135,16 @@ export function looksLikeCounts(matrix, nCols) {
 //   from i to n - 1; after `cap` steps the first `cap` positions hold a
 //   uniform random sample without repeats). With strataCodes (one category
 //   number per cell), stratifiedSubsample, which keeps every category in
-//   proportion; while that is a stub the sample is uniform instead, and
-//   describeSubsample (below) says so.
+//   proportion and at least one cell of each. Two cases are uniform all the
+//   same, and describeSubsample (below) says which: there are more
+//   categories than cells to keep, so one of each is impossible; or
+//   stratifiedSubsample is a stub again.
 // Input:  n = number of cells; cap = the most to keep;
 //         seed (default 42); strataCodes = null or an Int32Array(n).
 // Output: Int32Array of the kept row numbers, rising. All of 0 .. n - 1 when
 //         n <= cap.
-// Cost:   O(n) time and memory (plus O(cap log cap) for the final sort).
+// Cost:   O(n) time and memory (plus O(cap log cap) for the final sort of
+//         the uniform sample).
 export function subsample(n, cap, { seed = 42, strataCodes = null } = {}) {
   if (!(Number.isInteger(n) && n >= 0) || !(Number.isInteger(cap) && cap >= 1)) {
     throw new RangeError(`n must be a whole number and cap a positive one, got ${n} and ${cap}`);
@@ -1066,10 +1156,12 @@ export function subsample(n, cap, { seed = 42, strataCodes = null } = {}) {
   }
   if (strataCodes) {
     if (strataCodes.length !== n) throw new RangeError(`expected ${n} strata codes, got ${strataCodes.length}`);
-    try {
-      return stratifiedSubsample(strataCodes, cap, seed);
-    } catch (error) {
-      if (error.message !== NOT_WRITTEN) throw error;  // a real failure, not the stub
+    if (countCategories(strataCodes) <= cap) {         // else one cell of each cannot be kept: uniform
+      try {
+        return stratifiedSubsample(strataCodes, cap, seed);
+      } catch (error) {
+        if (error.message !== NOT_WRITTEN) throw error;  // a real failure, not the stub
+      }
     }
   }
   const rng = mulberry32(seed);
@@ -1082,7 +1174,27 @@ export function subsample(n, cap, { seed = 42, strataCodes = null } = {}) {
   return order.slice(0, cap).sort();                   // a typed array sorts by number, not by text
 }
 
-// stratifiedSubsample(strataCodes, cap, seed)                          (YOU WRITE)
+// countCategories(strataCodes)
+// What it is for: how many different categories a label column has among
+//   these cells. A stratified sample keeps at least one cell of each, so it
+//   needs at least this many cells; subsample and describeSubsample ask.
+// Input:  strataCodes = Int32Array(n) of category numbers from 0.
+// Output: the number of category numbers that at least one cell has.
+// Cost:   O(n + c) time and c bytes, for c = the largest number + 1.
+export function countCategories(strataCodes) {
+  let c = 0;
+  for (let i = 0; i < strataCodes.length; i++) if (strataCodes[i] >= c) c = strataCodes[i] + 1;
+  const seen = new Uint8Array(c);
+  let found = 0;
+  for (let i = 0; i < strataCodes.length; i++) {
+    if (seen[strataCodes[i]] === 0) { seen[strataCodes[i]] = 1; found += 1; }
+  }
+  return found;
+}
+
+// stratifiedSubsample(strataCodes, cap, seed)
+// (Originally marked "YOU WRITE" for the author. Implemented by Claude on
+// 2026-12-02 at the author's request.)
 // What it is for: a sample that keeps every category of a label column in
 //   proportion. A uniform sample of 5,000 out of 50,000 cells would keep
 //   about 5 of a cell type that has 50 cells, and might by chance keep 1 or
@@ -1093,61 +1205,171 @@ export function subsample(n, cap, { seed = 42, strataCodes = null } = {}) {
 //        not a whole number. Give each category the whole part of its share,
 //        but at least 1 ("at least 1 cell from every non-empty category").
 //     3. The parts given out now add up to less (or, because of the
-//        at-least-1 rule, sometimes more) than cap. While cells are left
-//        over, give one more to the category with the largest fractional
-//        part that still has cells to give, then the next largest, and so on
-//        ("largest remainder", Hamilton's method). If too many were given
-//        out, take one back from the category with the smallest fractional
-//        part among those that hold more than 1.
-//        Settle ties by the lower category number, so the result does not
-//        depend on anything but the input.
+//        at-least-1 rule, sometimes more) than cap. What a category is still
+//        owed is its share minus what it holds: the fractional part of its
+//        share, or, for a category that was raised to 1, less than nothing.
+//        If cells are left over, the categories that are owed the most get
+//        one more each, largest first ("largest remainder", Hamilton's
+//        method). There are always more categories owed something than
+//        cells left over, so nobody gets two, and a category raised to 1 is
+//        never among them.
+//        If too many were given out, one is taken back from each category
+//        that holds more than 1, the one owed the least first, round after
+//        round until the total is cap.
+//        Ties are settled by the lower category number, so the result does
+//        not depend on anything but the input.
 //     4. Within each category, pick that many of its cells uniformly, with
 //        the seeded partial Fisher-Yates shuffle used in subsample() above.
-//        Draw every random number from ONE mulberry32(seed) generator,
-//        visiting the categories in rising order of their number.
+//        Every random number comes from ONE mulberry32(seed) generator, and
+//        the categories are visited in rising order of their number.
+// How step 3 is read: the stub's header said "largest fractional part that
+//   still has cells to give". Taken to the letter, a category with a share
+//   of 0.9, already raised to 1, could be given a second cell and end 1.1
+//   above its share. "Owed" is the same number for every category that was
+//   not raised, and keeps the promise below.
 // Input:  strataCodes = Int32Array(n), one category number (0, 1, 2, ...) per
 //                       cell. Category numbers that no cell has are fine.
-//         cap  = how many cells to keep. Assume cap < n, and cap at least
-//                the number of non-empty categories.
+//         cap  = how many cells to keep, a positive whole number.
 //         seed = integer.
-// Output: Int32Array of exactly `cap` row numbers, rising, no repeats.
-//         Each category's kept count is within 1 of cap x size_c / n, and
-//         every non-empty category keeps at least 1.
-// Cost:   should be O(n + c log c) time for c categories, O(n) memory.
-// While this throws, subsample (above) falls back to a uniform sample, and
-// describeSubsample says "uniform (stratifiedSubsample not written yet)".
-// eslint-disable-next-line no-unused-vars
+// Output: Int32Array of exactly `cap` row numbers, rising, no repeats (every
+//         row, if cap >= n). Every non-empty category keeps at least 1.
+//         When nothing had to be taken back (the usual case), each category
+//         keeps the whole part of its share or one more, and exactly 1 if
+//         its share is below 1. When cells had to be taken back (many
+//         categories with a share below 1), the larger categories end below
+//         their share by the number of rounds that took.
+//         How many cells each category keeps does not depend on the seed;
+//         which cells does.
+//         Throws a RangeError if cap is smaller than the number of non-empty
+//         categories (one of each cannot be kept; subsample checks first and
+//         samples uniformly instead), or if a category number is negative.
+// Cost:   O(n + c log c) time for c = the largest category number + 1 (the
+//         log c is the sort in step 3), O(n + c) memory. The shares are
+//         worked out in whole numbers (n-ths of a cell), exact as long as
+//         cap x n is below 2^53: no rounding can change who is owed more.
+// If this is ever a stub again (a body that throws 'TODO: implement'),
+// subsample (above) falls back to a uniform sample, and describeSubsample
+// says "uniform: stratifiedSubsample not written yet".
 export function stratifiedSubsample(strataCodes, cap, seed = 42) {
-  throw new Error('TODO: implement');
+  const n = strataCodes.length;
+  if (!(Number.isInteger(cap) && cap >= 1)) throw new RangeError(`cap must be a positive whole number, got ${cap}`);
+
+  // --- step 1: the size of every category
+  let c = 0;                                           // one more than the largest category number
+  for (let i = 0; i < n; i++) {
+    if (!(strataCodes[i] >= 0)) throw new RangeError(`cell ${i} has category ${strataCodes[i]}; categories are numbered from 0`);
+    if (strataCodes[i] >= c) c = strataCodes[i] + 1;
+  }
+  const size = new Int32Array(c);
+  for (let i = 0; i < n; i++) size[strataCodes[i]] += 1;
+
+  const chosen = new Uint8Array(n);                    // 1 for a cell that is kept
+  if (cap >= n) {
+    chosen.fill(1);                                    // nothing to choose: every cell
+  } else {
+    // --- step 2: the whole part of each share, but at least 1.
+    // owed[k] = cap x size_k - give_k x n: what category k is still owed, in
+    // n-ths of a cell, so that it is a whole number and equal shares tie
+    // exactly. Between 0 and n - 1 for a category at the whole part of its
+    // share; negative for one that was raised to 1.
+    const give = new Int32Array(c);
+    const owed = new Float64Array(c);
+    let categories = 0, given = 0;
+    for (let k = 0; k < c; k++) {
+      if (size[k] === 0) continue;
+      categories += 1;
+      const total = cap * size[k];                     // the share, in n-ths
+      const whole = (total - total % n) / n;           // its whole part, without a rounding division
+      give[k] = whole > 1 ? whole : 1;
+      owed[k] = total - give[k] * n;
+      given += give[k];
+    }
+    if (cap < categories) {
+      throw new RangeError(`cannot keep one cell of each of ${categories} categories in a sample of ${cap} cells`);
+    }
+
+    // --- step 3: settle the difference with cap
+    const line = new Int32Array(categories);           // the categories that can change, in the order they are served
+    let waiting = 0;
+    if (given < cap) {
+      // The owed amounts add up to (cap - given) x n and each is below n, so
+      // more than cap - given categories are owed something: one each is enough.
+      for (let k = 0; k < c; k++) if (owed[k] > 0) line[waiting++] = k;
+      line.subarray(0, waiting).sort((a, b) => owed[b] - owed[a] || a - b);
+      for (let at = 0; given < cap; at++, given++) give[line[at]] += 1;
+    } else if (given > cap) {
+      // Every category holds at least 1 and cap is at least their number, so
+      // the cells above 1 are enough to take back from.
+      for (let k = 0; k < c; k++) if (give[k] > 1) line[waiting++] = k;
+      line.subarray(0, waiting).sort((a, b) => owed[a] - owed[b] || a - b);
+      while (given > cap) {
+        let still = 0;                                 // how many keep their place in line for the next round
+        for (let at = 0; at < waiting && given > cap; at++, given--) {
+          const k = line[at];
+          give[k] -= 1;
+          if (give[k] > 1) line[still++] = k;
+        }
+        waiting = still;
+      }
+    }
+
+    // --- step 4: pick give[k] cells of each category.
+    // rows = the cell numbers category after category (a counting sort);
+    // category k's cells are rows[first[k]] up to rows[first[k + 1] - 1].
+    const first = new Int32Array(c + 1);
+    for (let k = 0; k < c; k++) first[k + 1] = first[k] + size[k];
+    const next = first.slice(0, c);
+    const rows = new Int32Array(n);
+    for (let i = 0; i < n; i++) rows[next[strataCodes[i]]++] = i;
+    const rng = mulberry32(seed);
+    for (let k = 0; k < c; k++) {
+      const from = first[k];
+      for (let i = 0; i < give[k]; i++) {
+        const j = i + Math.floor(rng() * (size[k] - i));   // a random position from i to the category's last
+        const swap = rows[from + i]; rows[from + i] = rows[from + j]; rows[from + j] = swap;
+        chosen[rows[from + i]] = 1;
+      }
+    }
+  }
+
+  // The kept cells in rising order: one sweep over the marks, no sort.
+  const kept = new Int32Array(Math.min(cap, n));
+  for (let i = 0, at = 0; i < n; i++) if (chosen[i] === 1) kept[at++] = i;
+  return kept;
 }
 
 // isWritten(fn, ...args)
-// What it is for: tells whether one of the functions marked (YOU WRITE) has
-//   been written, by calling it on a small example and seeing whether it
-//   throws 'TODO: implement'.
+// What it is for: tells whether a function that began as a stub for the
+//   author is written, by calling it on a small example and seeing whether
+//   it throws 'TODO: implement'.
 // Output: true if it returned or threw anything else; false for the stub.
 function isWritten(fn, ...args) {
   try { fn(...args); return true; } catch (error) { return error.message !== NOT_WRITTEN; }
 }
 
-// describeSubsample(n, kept, { seed, stratifiedBy })
+// describeSubsample(n, kept, { seed, stratifiedBy, categories })
 // What it is for: the sentence for the dataset's notes that says what
-//   subsample() did, including whether the stratified method was available.
+//   subsample() did, and, when it could not stratify as asked, why.
 // Input:  n = cells before; kept = cells after; seed; stratifiedBy = the
-//         name of the label column the visitor asked to stratify by, or null.
+//         name of the label column the visitor asked to stratify by, or
+//         null; categories = how many categories that column has among the
+//         n cells (countCategories), or null if not known.
 // Output: { note: string | null, fallback: boolean }. note is null when
 //         nothing was removed; fallback is true when stratifying was asked
-//         for but stratifiedSubsample is still a stub.
+//         for but stratifiedSubsample is a stub.
 // Cost:   O(1).
-export function describeSubsample(n, kept, { seed = 42, stratifiedBy = null } = {}) {
+export function describeSubsample(n, kept, { seed = 42, stratifiedBy = null, categories = null } = {}) {
   if (kept >= n) return { note: null, fallback: false };
   const count = (value) => value.toLocaleString('en-US');
   const base = `Subsampled ${count(n)} -> ${count(kept)} cells (seed ${seed}`;
   if (stratifiedBy === null) return { note: `${base}, uniform).`, fallback: false };
-  if (isWritten(stratifiedSubsample, Int32Array.from([0, 0, 1, 1]), 2, 1)) {
-    return { note: `${base}, stratified by "${stratifiedBy}").`, fallback: false };
+  if (!isWritten(stratifiedSubsample, Int32Array.from([0, 0, 1, 1]), 2, 1)) {
+    return { note: `${base}, uniform: stratifiedSubsample not written yet).`, fallback: true };
   }
-  return { note: `${base}, uniform: stratifiedSubsample not written yet).`, fallback: true };
+  if (categories !== null && categories > kept) {      // the same rule as in subsample()
+    return { note: `${base}, uniform: "${stratifiedBy}" has ${count(categories)} categories, too many to keep one cell of each).`, fallback: false };
+  }
+  return { note: `${base}, stratified by "${stratifiedBy}").`, fallback: false };
 }
 
 
