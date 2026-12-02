@@ -118,6 +118,34 @@ export const ALGORITHMS = [
       label: 'Line chart of KL divergence at each iteration of the current run',
     },
   },
+  {
+    id: 'umap',
+    label: 'UMAP',
+    worker: 'src/umapWorker.js',
+    needs: ['pca50'],
+    intro: 'Where t-SNE compares every cell with every other cell, UMAP first joins each cell to its nearest neighbors and then lays out that graph: joined cells pull together, and a few randomly picked cells push each other apart.',
+    sliders: [
+      // The option names are umap-learn's n_neighbors and min_dist in this
+      // repo's camelCase; the labels keep umap-learn's spelling so they can
+      // be looked up.
+      { id: 'nNeighbors', label: 'Neighbors (n_neighbors)', min: 5, max: 50, step: 1, default: 15 },
+      { id: 'minDist', label: 'Minimum distance (min_dist)', min: 0, max: 0.99, step: 0.01, default: 0.1 },
+    ],
+    // The other defaults of umap-learn, fixed. nEpochs = 500 is its choice
+    // for data sets of up to 10,000 points.
+    settings: { nEpochs: 500, seed: 42, spread: 1, negativeSampleRate: 5, learningRate: 1 },
+    phases: {
+      neighbors: 'Computing neighbors...',
+      graph: 'Building the neighbor graph...',
+      init: 'Finding a starting layout...',
+      optimizing: 'Optimizing the layout...',
+      scoring: 'Scoring the result...',
+    },
+    readouts: [
+      { id: 'epoch', label: 'Epoch', from: 'frame', field: 'iter', outOf: 'nEpochs' },
+      { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
+    ],
+  },
 ];
 
 // findAlgorithm(id)

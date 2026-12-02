@@ -99,7 +99,10 @@ body {
   font-size: var(--font-size-heading);
 }
 
-.is-hidden { display: none; }
+/* !important because this is a state, not a component style: it has to win
+   over a component's own `display` (.kl-chart sets display: block further
+   down, which would otherwise override it). */
+.is-hidden { display: none !important; }
 
 
 /* ==========================================================================
@@ -217,6 +220,16 @@ body {
 .readout-value {
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+
+/* A line from the worker about the current run (a status message's `note`),
+   on a row of its own under the readouts. */
+.status-note {
+  flex: none;
+  width: 100%;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
 }
 
 /* KL divergence against iteration, drawn by src/klChart.js. The chart reads

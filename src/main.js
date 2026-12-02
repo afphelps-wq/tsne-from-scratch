@@ -62,6 +62,7 @@ const dom = {
   canvas: document.querySelector('.plot-canvas'),
   errorBanner: document.querySelector('.error-banner'),
   statusText: document.querySelector('.status-text'),
+  statusNote: document.querySelector('.status-note'),
   readouts: document.querySelector('.readouts'),
   chart: document.querySelector('.kl-chart'),
   sliderList: document.querySelector('.slider-list'),
@@ -95,6 +96,7 @@ function newTab(config) {
     options: {},              // the options of that run: settings + slider and choice values
     phase: 'idle',            // last phase the worker reported
     statusText: 'Loading data...',
+    note: null,               // a line the worker has to say about this run (status messages' `note`), or null
     error: null,              // text for the error banner, or null
     positions: null,          // the last frame: Float32Array(2N)
     colors: null,             // Float32Array(3N), or null for the shared cell-type colors
@@ -309,7 +311,9 @@ function start(tab) {
   // Until the worker reports its first phase the run counts as running, so
   // that leaving the tab in that moment still pauses it.
   tab.phase = 'starting';
+  tab.note = null;                    // notes are about one run
   tab.error = null;
+  showStatus(tab);
   showError(tab);
   for (const readout of tab.config.readouts) tab.readoutValues[readout.id].textContent = BLANK;
   tab.chartBacklog.length = 0;
@@ -340,6 +344,7 @@ function onWorkerMessage(tab, message) {
   if (message.runId !== tab.runId) return;          // left over from a replaced run
   switch (message.type) {
     case 'status':
+      if (message.note !== undefined) tab.note = message.note;   // kept until the next run starts
       setPhase(tab, message.phase);
       break;
     case 'frame':
@@ -597,9 +602,11 @@ function setPhase(tab, next) {
   if (tab === active) showStatus(tab);
 }
 
-// The status line and the two buttons, from the tab's phase.
+// The status line, the worker's note and the two buttons, from the tab's phase.
 function showStatus(tab) {
   dom.statusText.textContent = tab.statusText;
+  dom.statusNote.textContent = tab.note || '';
+  dom.statusNote.classList.toggle('is-hidden', !tab.note);
   dom.pauseButton.disabled = !(tab.phase in tab.config.phases || tab.phase === 'paused');
   dom.pauseButton.textContent = tab.phase === 'paused' ? 'Resume' : 'Pause';
   dom.restartButton.disabled = !tab.worker;
