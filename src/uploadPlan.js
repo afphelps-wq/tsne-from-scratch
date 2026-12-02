@@ -7,6 +7,7 @@
 // touches the DOM, so everything is tested in Node (test/uploadPlan.test.js).
 
 import { defaultPlan, DELIMITERS } from './parsers/csv.js';
+import { memoryBudget, largestFit } from './limits.js';
 
 /**********************************************
  *        Constants the panel shows           *
@@ -127,6 +128,18 @@ export function capText(cells, cap, exact = true) {
   const many = `${exact ? '' : 'About '}${count(cells)} cell${cells === 1 ? '' : 's'}`;
   if (cells > cap) return `${many}: will keep ${count(cap)}`;
   return `${many}: ${cells === cap ? 'exactly' : 'under'} the ${count(cap)} cap, all kept`;
+}
+
+
+// capWarning(cap, deviceMemory)
+// What it is for: says, before anything is loaded, that the chosen number of
+//   cells will not fit in memory on this device (the tabs would each refuse
+//   to run; see memoryProblem in src/limits.js).
+// Output: null if runs on `cap` cells fit, else a sentence for the size step.
+export function capWarning(cap, deviceMemory) {
+  const fits = largestFit(memoryBudget(deviceMemory));
+  if (cap <= fits) return null;
+  return `This device reports little memory: with more than ${count(fits)} cells the tabs will refuse to run. Keep at most ${count(Math.floor(fits / CAP.step) * CAP.step)}.`;
 }
 
 

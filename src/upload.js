@@ -40,7 +40,7 @@ import { labelsOfSniff } from './ingest.js';
 import { filesFromDataTransfer } from './parsers/files.js';
 import {
   TABLE_CONTROLS, SIZE_CONTROLS, ROLES, PHASE_LABELS, SAMPLE_FILES, NO_LABELS,
-  defaultCap, capText, rolesFromPlan, rolesForOrientation, planFromForm, editableColumns, previewColumns,
+  defaultCap, capText, capWarning, rolesFromPlan, rolesForOrientation, planFromForm, editableColumns, previewColumns,
   labelSummary, optionsFromForm,
 } from './uploadPlan.js';
 
@@ -423,7 +423,8 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
       cells = byColumns ? roles.filter((role) => role === 'feature').length : inspection.sniffed.estimatedRows;
       exact = byColumns || inspection.sniffed.complete;
     }
-    parts.sizeText.textContent = `${capText(cells, sizeControls.cap.get(), exact)}.`;
+    const warning = capWarning(sizeControls.cap.get(), deviceMemory);
+    parts.sizeText.textContent = `${capText(cells, sizeControls.cap.get(), exact)}.${warning ? ` ${warning}` : ''}`;
     // Stratifying needs a label column to stratify by. Without one the
     // control shows "uniform"; the visitor's own choice comes back with a label.
     const noLabel = labelChoice === NO_LABELS;

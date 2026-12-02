@@ -53,6 +53,7 @@ import {
   builtinDataset, checkDataset, capabilities, ensureCounts, dataMessage,
   labelColors, setActiveLabel as chooseLabel, activeColumn, cellText, describeDataset,
 } from './dataset.js';
+import { datasetShape, sliderLimit, limitSettings, scoringK, memoryBudget, memoryProblem } from './limits.js';
 import { createCompare } from './compare.js';
 
 /**********************************************
@@ -79,7 +80,7 @@ const NO_LABEL_OPTION = { value: -1, text: 'One color (no labels)' };
 const COMPARE = {
   id: 'compare',
   label: 'Compare',
-  intro: 'The latest finished picture from each tab, side by side. Every picture is scored the same way, against the same 50 numbers per cell, so the rows of the table can be compared. Hover a cell to find it in every picture.',
+  intro: 'The latest finished picture from each tab, side by side. Every picture is scored the same way, against the same numbers per cell, so the rows of the table can be compared. Hover a cell to find it in every picture.',
 };
 
 /**********************************************
@@ -101,6 +102,9 @@ const dom = {
   compareLegendList: document.querySelector('.compare-legend-list'),
   rampLegend: document.querySelector('.ramp-legend'),
   metricsBody: document.querySelector('.metrics-body'),
+  metricsCaption: document.querySelector('.metrics-caption'),
+  scoringK: document.querySelectorAll('.scoring-k'),     // every place the Compare tab prints the scores' neighborhood size
+  plotHintWhat: document.querySelector('.plot-hint-what'),
   canvas: document.querySelector('.plot-canvas'),
   errorBanner: document.querySelector('.error-banner'),
   statusText: document.querySelector('.status-text'),
@@ -188,7 +192,7 @@ function newTab(config) {
     view: null,               // the camera when the tab was last on screen (renderer.getView())
     chart: null,              // its line chart (src/klChart.js), if the entry has one
     chartBacklog: [],         // chart points that arrived while the tab was hidden
-    sliders: {},              // id -> { input, output, autoBox, hints, hint } for the generated controls
+    sliders: {},              // id -> { input, output, autoBox, hints, hint, config, limitNote, wanted } for the generated controls
     choices: {},              // id -> the radio inputs of a generated choice, one per option
     toggles: {},              // id -> the checkbox of a generated toggle
     sliderRows: [],           // the generated DOM, swapped into the panels when the tab is shown.
@@ -357,6 +361,7 @@ function activate(tab) {
     buildControls(tab);                              // before any download, so the controls appear at once
     buildReadouts(tab);
   }
+  applyLimits(tab);                                  // sliders stop where this dataset's size says they must
   show(tab);
   if (!tab.connected) connect(tab);                  // its first time with this dataset
   else comeBack(tab);
@@ -486,6 +491,7 @@ function setDataset(ds) {
   const replacing = currentDataset !== null;
   currentDataset = ds;
   if (replacing) for (const tab of tabs.values()) resetTab(tab);
+  for (const tab of tabs.values()) applyLimits(tab);
   showDataset();
   showAvailability();
   showLabels();
@@ -614,6 +620,13 @@ function showDataset() {
   );
   dom.colorBySelect.value = String(ds.activeLabel);
 
+  // The Compare tab: whose scores these are, and over how many neighbors.
+  dom.metricsCaption.textContent = `Scores of the pictures above, for ${title} ${detail}`;
+  const k = scoringK(ds.n);
+  for (const node of dom.scoringK) node.textContent = String(k);
+  // What hovering a dot shows (cellText in src/dataset.js).
+  dom.plotHintWhat.textContent = uploaded ? (ds.cellIds ? 'its name and label' : 'its label') : 'its cell type';
+
   // What was done to the data on its way in.
   dom.datasetNotes.classList.toggle('is-hidden', ds.notes.length === 0);
   dom.datasetNotes.open = false;
@@ -655,7 +668,11 @@ function start(tab) {
   tab.startWhenShown = false;
   tab.resumeWhenShown = false;
   tab.runId += 1;
-  tab.options = { ...tab.config.settings, ...sliderValues(tab), ...choiceValues(tab), ...toggleValues(tab) };
+  const shape = datasetShape(currentDataset);
+  tab.options = { ...limitSettings(tab.config, shape), ...sliderValues(tab), ...choiceValues(tab), ...toggleValues(tab) };
+  // Refuse a run that would not fit in memory, before it takes the tab down.
+  const tooLarge = memoryProblem(tab.config, shape, tab.options, memoryBudget(navigator.deviceMemory));
+  if (tooLarge) { fail(tab, new Error(tooLarge)); return; }
   // Until the worker reports its first phase the run counts as running, so
   // that leaving the tab in that moment still pauses it.
   tab.phase = 'starting';
@@ -768,7 +785,11 @@ function buildSliders(tab) {
     const input = element('input', 'slider-input');
     Object.assign(input, { id: inputId, type: 'range', min: config.min, max: config.max, step: config.step });
     input.value = config.default;     // after min and max, or the browser clamps it to 0..100
-    input.addEventListener('input', () => { showSliderValue(tab, config.id); restartSoon(tab); });
+    input.addEventListener('input', () => {
+      tab.sliders[config.id].wanted = Number(input.value);     // what the visitor chose, kept if a small dataset forces less
+      showSliderValue(tab, config.id);
+      restartSoon(tab);
+    });
 
     const header = element('div', 'slider-header');
     header.append(label, output);
@@ -783,6 +804,16 @@ function buildSliders(tab) {
       row.append(hint);
     }
 
+    // A slider whose range depends on the data gets a line that says so
+    // when the data cuts it short ("max 9 for 30 cells"); see applyLimits.
+    let limitNote = null;
+    if (config.limit) {
+      limitNote = element('p', 'slider-hint slider-limit is-hidden');
+      limitNote.id = `${inputId}-limit`;
+      input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), limitNote.id].filter(Boolean).join(' '));
+      row.append(limitNote);
+    }
+
     let autoBox = null;
     if (config.auto) {
       autoBox = element('input', 'slider-auto-input');
@@ -793,9 +824,26 @@ function buildSliders(tab) {
       row.append(autoLabel);
     }
 
-    tab.sliders[config.id] = { input, output, autoBox, hints: config.hints, hint };
+    tab.sliders[config.id] = { input, output, autoBox, hints: config.hints, hint, config, limitNote, wanted: config.default };
     tab.sliderRows.push(row);
     showSliderValue(tab, config.id);
+  }
+}
+
+// Stop each data-dependent slider of a tab where the current dataset says it
+// must (sliderLimit in src/limits.js), and say so under it. The value the
+// visitor chose is remembered and comes back with a dataset that allows it.
+function applyLimits(tab) {
+  if (!currentDataset || !tab.opened) return;
+  const shape = datasetShape(currentDataset);
+  for (const [id, slider] of Object.entries(tab.sliders)) {
+    if (!slider.limitNote) continue;
+    const { max, clamped, text } = sliderLimit(slider.config, shape);
+    slider.input.max = max;
+    slider.input.value = Math.min(slider.wanted, max);
+    slider.limitNote.textContent = text;
+    slider.limitNote.classList.toggle('is-hidden', !clamped);
+    showSliderValue(tab, id);
   }
 }
 

@@ -9,7 +9,7 @@ import { sniff, parseCsv, DELIMITERS } from '../src/parsers/csv.js';
 import { PHASES, DEFAULT_OPTIONS, inspect } from '../src/ingest.js';
 import {
   CAP, NO_LABELS, MANY_CATEGORIES, ROLES, PHASE_LABELS, TABLE_CONTROLS, SIZE_CONTROLS, SAMPLE_FILES,
-  defaultCap, capText, rolesFromPlan, rolesForOrientation, planFromForm, editableColumns, previewColumns,
+  defaultCap, capText, capWarning, rolesFromPlan, rolesForOrientation, planFromForm, editableColumns, previewColumns,
   labelSummary, optionsFromForm,
 } from '../src/uploadPlan.js';
 import { describeDataset } from '../src/dataset.js';
@@ -37,6 +37,15 @@ test('capText says how many cells there are and how many will be kept', () => {
   assert.equal(capText(300, 1000, false), 'About 300 cells: under the 1,000 cap, all kept');
   assert.equal(capText(1, 5000), '1 cell: under the 5,000 cap, all kept');
   assert.equal(capText(null, 5000), 'The number of cells is not known yet: at most 5,000 will be kept.');
+});
+
+test('capWarning: said in the size step when the chosen number of cells will not fit on the device', () => {
+  assert.equal(capWarning(5000, 8), null, 'the standard budget fits 6,200 cells');
+  assert.equal(capWarning(5000, undefined), null);
+  assert.equal(capWarning(3000, 4), null, 'the cap a low-memory device starts with fits');
+  assert.equal(capWarning(4000, 2), null);
+  assert.equal(capWarning(4500, 2), 'This device reports little memory: with more than 4,400 cells the tabs will refuse to run. Keep at most 4,000.');
+  assert.match(capWarning(5000, 4), /Keep at most 4,000\.$/);
 });
 
 test('the controls are declared as data: ids, labels, options and ranges that make sense', () => {
