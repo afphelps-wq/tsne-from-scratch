@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>About: t-SNE from scratch</title>
+  <meta name="description" content="Who made this, where its data comes from, which parts were written by hand and which by AI, and how it is tested.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <!-- The same two typefaces as index.html (style.css: --font-body, --font-mono). -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
@@ -57,18 +59,16 @@
            wrote in the sessions recorded in this repository's pull requests. The
            first list holds only what prompt_log.md states; add what else you
            wrote by hand (and move anything that is in the wrong list), then
-           delete the draft note below. If the pull request that implements the
-           four functions marked "to be written" in umap.js, scvis.js and zifa.js
-           is merged, say here that those four were written by AI. -->
+           delete the draft note below. -->
       <h3 class="card-subtitle">Written by hand</h3>
       <ul class="card-list">
         <li>The t-SNE algorithm itself, <code>src/tsne.js</code>: the neighbor probabilities, the gradient, the optimizer. The project's prompt log states that no algorithm code there was written by AI.</li>
-        <li>Six functions inside the AI-written files are set aside for the author and marked as such in the code. Until each is written the page uses a simpler stand-in and says so where it does.</li>
+        <li>Two functions of the preprocessing for uploaded data, <code>highlyVariableGenes</code> and <code>stratifiedSubsample</code>, are set aside for the author and are not written yet. Until they are, the page uses a simpler stand-in for each and says so in the dataset's notes.</li>
       </ul>
       <h3 class="card-subtitle">Written by AI (Claude Code)</h3>
       <ul class="card-list">
         <li>The tab framework: the registry of algorithms, the data loaders, and the page script that builds the controls from them.</li>
-        <li>UMAP, scvis and ZIFA, each from its paper, with its Web Worker, and the shared scoring and Compare tab.</li>
+        <li>UMAP, scvis and ZIFA, each from its paper, with its Web Worker, and the shared scoring and Compare tab. Four of their functions were first set aside for the author and then written by Claude at the author's request; a comment on each says so.</li>
         <li>"Use your own data": the file parsers, the preprocessing that follows scanpy's workflow, the upload dialog, and the limits that keep a run inside the browser's memory.</li>
         <li>The tests for all of the above, and this site's layout and styling.</li>
       </ul>
