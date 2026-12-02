@@ -16,6 +16,12 @@
   --color-tooltip-text: #ffffff;
   --color-tooltip-surface: #1c1c1a;
   --plot-background: #ffffff;   /* src/renderer.js reads this for the WebGL background */
+  /* The scale for "Color by neighbor preservation" on the Compare tab: one
+     hue, light to dark, lowest value first. src/compare.js reads this list
+     for the points, and the legend bar is a gradient of the same list, so
+     the two cannot disagree. The lightest step still stands out from the
+     white plot (contrast 2:1). */
+  --preservation-ramp: #84b9f3, #6aabf1, #519ced, #338ced, #257de0, #2370cd, #1b64be, #1757ac, #0f4a96, #0e3d7e;
 
   /* Fonts */
   --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -42,6 +48,8 @@
   --border: 1px solid var(--color-border);
   --border-error: 1px solid var(--color-error-border);
   --focus-ring: 2px solid var(--color-accent);
+  --ring-swatch-border: 2px solid var(--color-muted);   /* the legend's picture of a ring-style point */
+  --border-dashed: 1px dashed var(--color-border);       /* the outline of an empty Compare panel */
   --focus-ring-gap: 2px;
   --opacity-disabled: 0.5;
 
@@ -50,11 +58,16 @@
   --intro-max-width: 62ch;
   --sidebar-width: 264px;
   --kl-chart-height: 120px;
-  /* Side of the square plot: as large as fits under the heading and the KL
-     chart (its height plus the space above it) without scrolling. */
-  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--kl-chart-height) - var(--space-3))));
+  --tab-bar-height: 42px;       /* one row of tabs: line height + padding + underline */
+  --tab-underline: 3px;         /* thickness of the line under the selected tab */
+  /* Side of the square plot: as large as fits under the heading, the tab bar
+     (its height plus the space around it) and the KL chart (its height plus
+     the space above it) without scrolling. */
+  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--tab-bar-height) - var(--space-2) - var(--space-3) - var(--kl-chart-height) - var(--space-3))));
   --slider-value-width: 4ch;    /* room for the widest slider value: "10.5" or "auto" */
   --swatch-size: 12px;
+  --compare-panel-min: 220px;   /* a Compare panel is never narrower than this: four across on a laptop, one on a phone */
+  --ramp-bar-width: 120px;      /* the color bar in the Compare tab's scale legend */
   --tooltip-offset: 14px;       /* gap between the mouse and the tooltip */
 }
 
@@ -96,7 +109,43 @@ body {
   font-size: var(--font-size-heading);
 }
 
-.is-hidden { display: none; }
+/* !important because this is a state, not a component style: it has to win
+   over a component's own `display` (.kl-chart sets display: block further
+   down, which would otherwise override it). */
+.is-hidden { display: none !important; }
+
+
+/* ==========================================================================
+   Tab bar: one button per algorithm, built by main.js from src/algorithms.js.
+   The selected tab (aria-selected="true") is underlined in the accent color.
+   ========================================================================== */
+.tab-bar {
+  display: flex;
+  flex-wrap: wrap;              /* on a phone, tabs that do not fit go to a second row: no sideways scrolling */
+  gap: 0 var(--space-2);
+  min-height: var(--tab-bar-height);   /* reserved before main.js adds the tabs, so the page does not jump */
+  margin: var(--space-2) 0 var(--space-3);
+  border-bottom: var(--border);
+}
+
+.tab {
+  margin-bottom: -1px;          /* the underline sits on top of the bar's own border */
+  padding: var(--space-2) var(--space-3);
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  font-weight: var(--font-weight-strong);
+  border: 0;
+  border-bottom: var(--tab-underline) solid transparent;
+  cursor: pointer;
+}
+
+.tab:hover { color: var(--color-text); }
+
+.tab[aria-selected="true"] {
+  color: var(--color-text);
+  border-bottom-color: var(--color-accent);
+}
 
 
 /* ==========================================================================
@@ -183,6 +232,16 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* A line from the worker about the current run (a status message's `note`),
+   on a row of its own under the readouts. */
+.status-note {
+  flex: none;
+  width: 100%;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
 /* KL divergence against iteration, drawn by src/klChart.js. The chart reads
    its colors from the custom properties above and its text font from this
    rule's font-size (and the inherited font-family). */
@@ -227,11 +286,18 @@ body {
    ========================================================================== */
 .controls-panel,
 .slider-list,
-.choice-list {
+.choice-list,
+.toggle-list {
   display: grid;
   gap: var(--space-4);
   align-content: start;
 }
+
+/* A list with nothing in it (a tab without choices, say) takes no room, so
+   it does not leave a double gap between its neighbors. */
+.slider-list:empty,
+.choice-list:empty,
+.toggle-list:empty { display: none; }
 
 .slider {
   display: grid;
@@ -334,6 +400,33 @@ body {
   cursor: default;
 }
 
+/* A toggle is a checkbox with its label, and a line under it that says what
+   ticking it does (the `toggles` list of an entry in src/algorithms.js). */
+.toggle {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.toggle-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-strong);
+  cursor: pointer;
+}
+
+.toggle-input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.toggle-hint {
+  margin: 0;
+  font-size: var(--font-size-small);
+  color: var(--color-muted);
+}
+
 .button-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -389,6 +482,21 @@ body {
   background: var(--swatch-color);
 }
 
+/* The legend's line for cells drawn as rings (the renderer's RING style). */
+.legend-ring {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-small);
+  color: var(--color-muted);
+}
+
+.legend-swatch-ring {
+  background: none;
+  border: var(--ring-swatch-border);
+}
+
 
 /* ==========================================================================
    Tooltip. It follows the mouse: main.js sets --tooltip-x and --tooltip-y
@@ -420,3 +528,127 @@ body {
     calc(var(--tooltip-y) + var(--tooltip-offset))
   );
 }
+
+
+/* ==========================================================================
+   Compare tab (src/compare.js): one panel per algorithm, then the table of
+   scores. The panels wrap by themselves: as many columns as fit.
+   ========================================================================== */
+.compare-view {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.compare-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--compare-panel-min), 100%), 1fr));
+}
+
+.compare-panel { min-width: 0; }
+
+/* Same rules as .plot-canvas: square, no padding, gestures go to the renderer. */
+.compare-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: var(--plot-background);
+  border: var(--border);
+  border-radius: var(--radius-large);
+  touch-action: none;
+  cursor: grab;
+}
+
+/* What a panel shows while its algorithm has no finished picture: the same
+   square, with a line of text and a button that opens the algorithm's tab. */
+.compare-empty {
+  display: grid;
+  gap: var(--space-3);
+  place-content: center;
+  justify-items: center;
+  aspect-ratio: 1;
+  padding: var(--space-4);
+  border: var(--border-dashed);
+  border-radius: var(--radius-large);
+  text-align: center;
+}
+
+.compare-empty-text {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;      /* an error message may hold a long file name */
+}
+
+/* The cell types in one wrapping row, above the panels. */
+.compare-legend-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+/* The scale of "Color by neighbor preservation": low label, bar, high label. */
+.ramp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-size-small);
+  color: var(--color-muted);
+}
+
+.ramp-legend-bar {
+  flex: none;
+  width: var(--ramp-bar-width);
+  height: var(--swatch-size);
+  border-radius: var(--radius-small);
+  background: linear-gradient(to right, var(--preservation-ramp));
+}
+
+/* A wide table scrolls inside its own box, never the page. */
+.table-scroll { overflow-x: auto; }
+
+.metrics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-small);   /* with the wrapping headers below, all four columns fit a 375px phone */
+  font-variant-numeric: tabular-nums;
+}
+
+.metrics-caption {
+  padding-bottom: var(--space-2);
+  font-weight: var(--font-weight-strong);
+  text-align: left;
+}
+
+.metrics-table th,
+.metrics-table td {
+  padding: var(--space-2) var(--space-1);
+  border-bottom: var(--border);
+  text-align: right;
+  vertical-align: bottom;
+}
+
+/* Numbers and names stay on one line; a column heading may wrap. */
+.metrics-table td,
+.metrics-table tbody th { white-space: nowrap; }
+
+/* The first column is names, not numbers. */
+.metrics-table th:first-child { text-align: left; }
+
+/* The "(k = 10)" under a column's name, on a line of its own. */
+.metrics-unit {
+  display: block;
+  color: var(--color-muted);
+  font-weight: normal;
+}
+
+.compare-note {
+  margin: 0;
+  max-width: var(--intro-max-width);
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+

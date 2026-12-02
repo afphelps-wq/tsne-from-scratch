@@ -10,41 +10,83 @@
   <main class="page">
     <header>
       <h1 class="page-title">t-SNE from scratch</h1>
-      <p class="page-intro">Each dot is one blood cell, described by 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.</p>
+      <!-- One tab per algorithm, built by main.js from src/algorithms.js. -->
+      <nav class="tab-bar" role="tablist" aria-label="Algorithm"></nav>
     </header>
 
-    <p class="error-banner is-hidden" role="alert"></p>
+    <!-- Everything in here belongs to the selected tab. main.js fills it from
+         that tab's entry in src/algorithms.js and from the tab's own state. -->
+    <div class="tab-panel" id="tab-panel" role="tabpanel">
+      <!-- The first tab's intro, so the page does not jump when main.js starts.
+           main.js replaces it with the selected tab's (test/algorithms.test.js
+           checks that this text and the registry's stay the same). -->
+      <p class="page-intro">Each dot is one blood cell, described by 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.</p>
 
-    <!-- One grid. The four panels are placed by name in style.css (grid-template-areas). -->
-    <div class="layout">
-      <section class="status-panel" aria-label="Progress">
-        <p class="status-text" role="status">Loading data...</p>
-        <dl class="readouts">
-          <div class="readout"><dt class="readout-label">Iteration</dt><dd class="readout-value iteration-value">–</dd></div>
-          <div class="readout"><dt class="readout-label">KL divergence</dt><dd class="readout-value kl-value">–</dd></div>
-          <div class="readout"><dt class="readout-label">Trustworthiness</dt><dd class="readout-value trust-value">–</dd></div>
-        </dl>
-        <canvas class="kl-chart" role="img" aria-label="Line chart of KL divergence at each iteration of the current run"></canvas>
-      </section>
+      <p class="error-banner is-hidden" role="alert"></p>
 
-      <section class="plot-panel" aria-label="Plot">
-        <canvas class="plot-canvas" role="img" aria-label="Animated t-SNE plot of the cells, colored by cell type"></canvas>
-        <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for its cell type.</p>
-      </section>
+      <!-- One grid. The four panels are placed by name in style.css (grid-template-areas). -->
+      <div class="layout">
+        <section class="status-panel" aria-label="Progress">
+          <p class="status-text" role="status">Loading data...</p>
+          <dl class="readouts"><!-- built by main.js from the tab's readouts list --></dl>
+          <!-- A line the worker has to say about the current run, if any. -->
+          <p class="status-note is-hidden"></p>
+          <canvas class="kl-chart" role="img" aria-label="Line chart of the current run"></canvas>
+        </section>
 
-      <section class="controls-panel" aria-label="Controls">
-        <div class="slider-list"><!-- built by main.js from its SLIDERS list --></div>
-        <div class="choice-list"><!-- built by main.js from its CHOICES list --></div>
-        <div class="button-row">
-          <button class="button pause-button" type="button" disabled>Pause</button>
-          <button class="button restart-button" type="button" disabled>Restart</button>
+        <section class="plot-panel" aria-label="Plot">
+          <canvas class="plot-canvas" role="img" aria-label="Animated plot of the cells, colored by cell type"></canvas>
+          <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for its cell type.</p>
+        </section>
+
+        <section class="controls-panel" aria-label="Controls">
+          <div class="slider-list"><!-- built by main.js from the tab's sliders list --></div>
+          <div class="choice-list"><!-- built by main.js from the tab's choices list --></div>
+          <div class="toggle-list"><!-- built by main.js from the tab's toggles list --></div>
+          <div class="button-row">
+            <button class="button pause-button" type="button" disabled>Pause</button>
+            <button class="button restart-button" type="button" disabled>Restart</button>
+          </div>
+        </section>
+
+        <section class="legend-panel">
+          <h2 class="panel-title">Cell types</h2>
+          <ul class="legend-list"><!-- built by main.js from data/meta.json --></ul>
+          <!-- What a ring means, shown only while some cells are drawn as rings. -->
+          <p class="legend-ring is-hidden"><span class="legend-swatch legend-swatch-ring"></span><span class="legend-ring-text"></span></p>
+        </section>
+      </div>
+
+      <!-- The Compare tab's view, shown in place of the grid above. src/compare.js fills it. -->
+      <div class="compare-view is-hidden">
+        <div class="toggle">
+          <label class="toggle-label"><input class="toggle-input compare-color-toggle" type="checkbox" aria-describedby="compare-color-hint">Color by neighbor preservation</label>
+          <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its 10 nearest neighbors in the data are still among its 10 nearest in that picture.</p>
         </div>
-      </section>
 
-      <section class="legend-panel">
-        <h2 class="panel-title">Cell types</h2>
-        <ul class="legend-list"><!-- built by main.js from data/meta.json --></ul>
-      </section>
+        <ul class="legend-list compare-legend-list" aria-label="Cell types"><!-- built by main.js from data/meta.json --></ul>
+        <!-- The color scale of the toggle above: a bar from "none kept" to "all kept". -->
+        <p class="ramp-legend is-hidden"><span>0 of 10 neighbors kept</span><span class="ramp-legend-bar"></span><span>all 10 kept</span></p>
+
+        <div class="compare-grid"><!-- one panel per algorithm, built by compare.js --></div>
+
+        <div class="table-scroll">
+          <table class="metrics-table">
+            <caption class="metrics-caption">Scores of the pictures above</caption>
+            <thead>
+              <tr>
+                <th scope="col">Algorithm</th>
+                <!-- &shy; = a place where this long word may break, with a hyphen, on a narrow screen -->
+                <th scope="col">Trust&shy;worthiness <span class="metrics-unit">(k = 10)</span></th>
+                <th scope="col">Neighbors kept <span class="metrics-unit">(mean, k = 10)</span></th>
+                <th scope="col">Runtime</th>
+              </tr>
+            </thead>
+            <tbody class="metrics-body"><!-- one row per algorithm, built by compare.js --></tbody>
+          </table>
+        </div>
+        <p class="compare-note">Trustworthiness is 1 when every cell's 10 nearest neighbors in the picture are also among its 10 nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its 10 nearest in the data, the share still among its 10 nearest in the picture, averaged over cells. Both are measured against the 50 principal components, for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js.</p>
+      </div>
     </div>
   </main>
 
