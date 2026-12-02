@@ -613,6 +613,7 @@ body {
 .metrics-table {
   width: 100%;
   border-collapse: collapse;
+  font-size: var(--font-size-small);   /* with the wrapping headers below, all four columns fit a 375px phone */
   font-variant-numeric: tabular-nums;
 }
 
@@ -624,16 +625,22 @@ body {
 
 .metrics-table th,
 .metrics-table td {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-1);
   border-bottom: var(--border);
   text-align: right;
-  white-space: nowrap;
+  vertical-align: bottom;
 }
+
+/* Numbers and names stay on one line; a column heading may wrap. */
+.metrics-table td,
+.metrics-table tbody th { white-space: nowrap; }
 
 /* The first column is names, not numbers. */
 .metrics-table th:first-child { text-align: left; }
 
+/* The "(k = 10)" under a column's name, on a line of its own. */
 .metrics-unit {
+  display: block;
   color: var(--color-muted);
   font-weight: normal;
 }
