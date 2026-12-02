@@ -151,7 +151,9 @@ export function batchP(Xbatch, perplexity) {
  *   2. The t-SNE term, as a tensor program   *
  **********************************************/
 
-// tsneLossOnBatch(P, zMean)                                          (YOU WRITE)
+// tsneLossOnBatch(P, zMean)
+// (Originally marked "YOU WRITE" for the author. Implemented by Claude on
+// 2026-12-02 at the author's request, to give the scvis tab its t-SNE term.)
 // What it is for: scores how well the minibatch's 2D positions keep the
 //   neighborhoods in P, as one number that TensorFlow.js can differentiate.
 //   It is exactly the t-SNE cost of the t-SNE tab, KL(P || Q), but written
@@ -191,10 +193,43 @@ export function batchP(Xbatch, perplexity) {
 //         values), so that its gradient with respect to zMean exists.
 // Cost:   O(B^2) time and memory: a handful of B x B float32 tensors
 //         (1 MB each at B = 512), freed by the tf.tidy of the caller.
-// While this throws, the worker trains with the t-SNE weight set to 0 (a
-// plain variational autoencoder) and says so in the status panel.
+// If this is ever a stub again (a function that throws 'TODO: implement'),
+// the worker trains with the t-SNE weight set to 0 (a plain variational
+// autoencoder) and says so in the status panel.
 export function tsneLossOnBatch(P, zMean) {
-  throw new Error('TODO: implement');
+  const B = zMean.shape[0];
+
+  // computeQ: dx = xi - Y[2j]; dy = yi - Y[2j + 1]; d2 = dx * dx + dy * dy
+  // For all pairs at once: |z_i - z_j|^2 = |z_i|^2 + |z_j|^2 - 2 z_i . z_j.
+  const squaredNorms = tf.sum(tf.square(zMean), 1, true);             // [B, 1]: |z_i|^2
+  const dots = tf.matMul(zMean, zMean, false, true);                  // [B, B]: z_i . z_j
+  // [B, 1] + [1, B] broadcasts to [B, B]. Rounding can leave a tiny negative
+  // number where the true distance is 0; relu clamps it.
+  const d2 = tf.relu(tf.sub(tf.add(squaredNorms, tf.transpose(squaredNorms)), tf.mul(dots, 2)));
+
+  // computeQ: w = 1 / (1 + d2), and num[i][i] stays 0
+  const offDiagonal = tf.sub(1, tf.eye(B));                           // 0 on the diagonal, 1 everywhere else
+  const w = tf.mul(tf.div(1, tf.add(d2, 1)), offDiagonal);
+
+  // computeQ: Z = 2 * sumUpper  (the sum of the whole matrix: both halves)
+  const Z = tf.sum(w);
+
+  // klDivergence: q = numI[j] / Z
+  const Q = tf.div(w, Z);
+
+  // klDivergence: if (p === 0) continue;
+  // An entry with p = 0 must add exactly 0. Computing p x log(p / q) there
+  // would be 0 x log(0) = NaN, and one NaN poisons the whole sum and every
+  // gradient. So those entries are swapped for the harmless ratio 1 / 1
+  // BEFORE the log (log 1 = 0), and selected away again after it. Z above
+  // still includes every pair, as it does in computeQ.
+  const positive = tf.greater(P, 0);
+  const ones = tf.onesLike(P);
+  const ratio = tf.div(tf.where(positive, P, ones), tf.where(positive, Q, ones));   // p / q, or 1 where p = 0
+
+  // klDivergence: C += p * Math.log(p / q);  return 2 * C
+  // The sum over the full matrix already counts each pair twice.
+  return tf.sum(tf.where(positive, tf.mul(P, tf.log(ratio)), tf.zerosLike(P)));
 }
 
 
