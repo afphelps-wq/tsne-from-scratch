@@ -14,7 +14,13 @@
 //   needs     the data sets the worker is sent, by their names in src/data.js.
 //             They are downloaded the first time the tab is opened, not before.
 //             'pca50' arrives in the worker's 'data' message as { n, d, values };
-//             any other name arrives as a property of that name.
+//             any other name arrives as a property of that name. The names
+//             are those of the built-in files; for any other dataset they
+//             stand for the same parts of it (dataMessage in src/dataset.js).
+//   requires  (optional) what a dataset must have for this tab to run on it:
+//             a list of the names in REQUIREMENTS below. A tab whose
+//             requirement the current dataset does not meet stays in the tab
+//             bar, but cannot be opened, and the page says why.
 //   intro     one plain-language sentence or two, shown above the plot.
 //   sliders   one line per slider. `id` is also the name of the option sent to
 //             the worker. A slider marked `auto: true` gets an "Auto" checkbox;
@@ -202,6 +208,7 @@ export const ALGORITHMS = [
     // The raw counts and the library sizes to normalize them with; pca50 only
     // to score the result against the same data as the other tabs.
     needs: ['counts2000', 'genes2000', 'pca50'],
+    requires: ['counts'],
     intro: 'Most measurements in single-cell data are zero, and many of those zeros are molecules that were missed, not genes that were off. ZIFA is a linear model, like PCA, that allows for this: it works from the raw counts of 500 genes and treats each zero as a possible dropout, the more likely the less the gene is expressed.',
     sliders: [
       // The reference code stops after 100 iterations (20 in its block
@@ -227,6 +234,27 @@ export const ALGORITHMS = [
     ],
   },
 ];
+
+// What a tab may ask of a dataset in `requires`, and how the page finishes the
+// sentence "<tab label> ..." when a dataset does not have it. Whether a
+// dataset has each one is answered by capabilities() in src/dataset.js.
+export const REQUIREMENTS = {
+  counts: 'needs raw counts: upload a 10x folder or a counts CSV',
+};
+
+// unmetRequirement(entry, has)
+// What it is for: says why a tab cannot run on a dataset, or that it can.
+// Input:  entry = a registry entry; has = what the dataset can offer, as
+//         capabilities(dataset) in src/dataset.js returns it: { counts: true }.
+// Output: null if the tab can run; otherwise a sentence for the page, such as
+//         "ZIFA needs raw counts: upload a 10x folder or a counts CSV."
+// Cost:   O(number of requirements).
+export function unmetRequirement(entry, has) {
+  for (const name of entry.requires || []) {
+    if (!has[name]) return `${entry.label} ${REQUIREMENTS[name]}.`;
+  }
+  return null;
+}
 
 // findAlgorithm(id)
 // What it is for: looks up a tab's registry entry by the id in the URL hash.
