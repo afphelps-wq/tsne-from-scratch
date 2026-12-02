@@ -27,8 +27,9 @@
 //         The same two scores, on the same full data and at the same k, as
 //         the t-SNE tab (src/metrics.js), so the numbers can be compared.
 //     { type: 'error', runId, message }
-//         While smoothKnnDist in umap.js is still a stub, every run ends here
-//         with "smoothKnnDist is not implemented yet": UMAP cannot build its
+//         If smoothKnnDist in umap.js is ever a stub again (a function that
+//         throws 'TODO: implement'), every run ends here with
+//         "smoothKnnDist is not implemented yet": UMAP cannot build its
 //         graph without it, so there is nothing to fall back to.
 //
 // Memory: the neighbor search holds one N x N matrix of doubles (56 MB at
@@ -171,7 +172,7 @@ function cellScales(distances, nNeighbors, N) {
     scales = smoothKnnDist(distances, nNeighbors);
   } catch (err) {
     if (err.message !== 'TODO: implement') throw err;
-    // The banner the page shows while the function is a stub.
+    // The banner the page shows if the function is a stub.
     throw new Error('smoothKnnDist is not implemented yet (src/umap.js). UMAP needs it to build its neighbor graph, so this tab cannot run until it is written.');
   }
   const usable = (values) => values && values.length === N && Array.prototype.every.call(values, Number.isFinite);

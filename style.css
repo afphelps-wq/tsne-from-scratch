@@ -59,11 +59,12 @@
   --sidebar-width: 264px;
   --kl-chart-height: 120px;
   --tab-bar-height: 42px;       /* one row of tabs: line height + padding + underline */
+  --tagline-height: 24px;       /* the one line under the page title (font size x line height) */
   --tab-underline: 3px;         /* thickness of the line under the selected tab */
-  /* Side of the square plot: as large as fits under the heading, the tab bar
-     (its height plus the space around it) and the KL chart (its height plus
-     the space above it) without scrolling. */
-  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--tab-bar-height) - var(--space-2) - var(--space-3) - var(--kl-chart-height) - var(--space-3))));
+  /* Side of the square plot: as large as fits under the heading and its
+     tagline, the tab bar (its height plus the space around it) and the KL
+     chart (its height plus the space above it) without scrolling. */
+  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--tagline-height) - var(--tab-bar-height) - var(--space-2) - var(--space-3) - var(--kl-chart-height) - var(--space-3))));
   --slider-value-width: 4ch;    /* room for the widest slider value: "10.5" or "auto" */
   --swatch-size: 12px;
   --compare-panel-min: 220px;   /* a Compare panel is never narrower than this: four across on a laptop, one on a phone */
@@ -98,11 +99,33 @@ body {
   line-height: var(--line-height-title);
 }
 
+/* The one line under the title that says what the page holds. */
+.page-tagline {
+  margin: 0;
+  color: var(--color-muted);
+}
+
 .page-intro {
   margin: 0 0 var(--space-4);
   max-width: var(--intro-max-width);
   color: var(--color-muted);
 }
+
+/* Where the data comes from, and a link to the source, at the very end. */
+.page-footer {
+  margin-top: var(--space-5);
+  padding-top: var(--space-3);
+  border-top: var(--border);
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.page-footer p {
+  margin: 0;
+  max-width: var(--intro-max-width);
+}
+
+.page-footer a { color: var(--color-accent); }
 
 .panel-title {
   margin: 0 0 var(--space-2);

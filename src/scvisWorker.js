@@ -23,7 +23,7 @@
 //         phase: 'building' | 'training' | 'scoring' | 'done' (or 'paused' | 'stopped')
 //         progress: epochs done / epochs during 'training', otherwise null
 //         note: sent with 'training'. Says which TensorFlow.js backend is
-//           active and, while tsneLossOnBatch in scvis.js is still a stub,
+//           active and, if tsneLossOnBatch in scvis.js is ever a stub again,
 //           "t-SNE term off: tsneLossOnBatch not written yet".
 //     { type: 'styles', runId, styles }
 //         styles: Uint8Array(n), one renderer STYLE per cell, transferred.
@@ -134,7 +134,7 @@ async function run(options, control) {
   if (!(await control.checkpoint())) return;    // cancelled while the library was loading
   useTensorFlow(tf);
 
-  // Is the t-SNE term there to use? While tsneLossOnBatch is a stub, train a
+  // Is the t-SNE term there to use? If tsneLossOnBatch is a stub, train a
   // plain variational autoencoder and say so.
   const tsneWritten = isTsneLossWritten();
   const tsneWeight = tsneWritten ? settings.tsneWeight : 0;

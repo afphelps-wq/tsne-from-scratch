@@ -11,13 +11,6 @@ import {
 } from '../src/umap.js';
 import { squaredDistances, toRows, trustworthiness, knnIndices, mulberry32, randn } from '../src/tsne.js';
 
-// smoothKnnDist is a stub for the author to write (src/umap.js), so the tests
-// that call it, directly or through runUMAP, are marked `todo`: they run and
-// fail, and node --test reports a failing todo test without counting it as a
-// failure. Once the function is written and they pass, delete TODO from each
-// of them.
-const TODO = { todo: 'smoothKnnDist is still a stub in src/umap.js' };
-
 const dataFile = (name) => new URL(`../data/${name}`, import.meta.url);
 const reference = JSON.parse(readFileSync(dataFile('reference_v2.json'), 'utf8'));
 
@@ -57,7 +50,7 @@ function graphOf(n, pairs) {
 }
 
 // Stand-in scales for tests of the steps AFTER smoothKnnDist, so that those
-// tests do not depend on the stub: rho is its definition (the nearest positive
+// tests do not depend on it: rho is its definition (the nearest positive
 // distance), sigma is simply 1 for every cell. Not what UMAP uses, but a
 // valid input for everything downstream.
 function standInScales(knn, N, k) {
@@ -140,10 +133,10 @@ test('knnGraph rejects a k that is not an integer from 2 to N', () => {
 
 
 /**********************************************
- *        smoothKnnDist (YOU WRITE)           *
+ *               smoothKnnDist                *
  **********************************************/
 
-test("smoothKnnDist matches umap-learn's rho and sigma for the first 5 cells (relative error < 1e-6)", TODO, () => {
+test("smoothKnnDist matches umap-learn's rho and sigma for the first 5 cells (relative error < 1e-6)", () => {
   const { k, rho: wantRho, sigma: wantSigma } = reference.smooth_knn;
   const { distances } = knnGraph(PCA, k);
   const { rho, sigma } = smoothKnnDist(distances, k);
@@ -155,7 +148,7 @@ test("smoothKnnDist matches umap-learn's rho and sigma for the first 5 cells (re
   }
 });
 
-test('smoothKnnDist: rho is the nearest non-zero distance, and each row of weights sums to log2(k)', TODO, () => {
+test('smoothKnnDist: rho is the nearest non-zero distance, and each row of weights sums to log2(k)', () => {
   const N = 300, k = 12;
   const { distances } = knnGraph(blobs(N, 8, 3, 4), k);
   const { rho, sigma } = smoothKnnDist(distances, k);
@@ -170,7 +163,7 @@ test('smoothKnnDist: rho is the nearest non-zero distance, and each row of weigh
   }
 });
 
-test('smoothKnnDist: the bandwidth multiplies the target, and sigma never falls below 0.001 x the mean distance', TODO, () => {
+test('smoothKnnDist: the bandwidth multiplies the target, and sigma never falls below 0.001 x the mean distance', () => {
   const N = 200, k = 10;
   const { distances } = knnGraph(randomMatrix(N, 6, 5), k);
   const wide = smoothKnnDist(distances, k, 64, 1.2);
@@ -562,7 +555,7 @@ test('optimizeEpoch: the step size falls linearly to zero, and the same seed giv
   assert.ok(late < early / 5, `the last epochs (${late}) should move far less than the first (${early})`);
 });
 
-test('the layout steps after smoothKnnDist separate three blobs (stand-in scales, so this runs while it is a stub)', () => {
+test('the layout steps after smoothKnnDist separate three blobs, even with stand-in scales', () => {
   const N = 150, k = 10, groups = 3;
   const X = blobs(N, 10, groups, 21);
   const knn = knnGraph(X, k);
@@ -586,7 +579,7 @@ test('the layout steps after smoothKnnDist separate three blobs (stand-in scales
  *                  runUMAP                   *
  **********************************************/
 
-test('runUMAP: the same seed gives exactly the same layout, another seed a different one', TODO, () => {
+test('runUMAP: the same seed gives exactly the same layout, another seed a different one', () => {
   const X = blobs(200, 8, 4, 31);
   const first = runUMAP(X, { nEpochs: 100, seed: 5 });
   assert.equal(first.Y.length, 400);
@@ -596,7 +589,7 @@ test('runUMAP: the same seed gives exactly the same layout, another seed a diffe
   for (const phase of ['neighbors', 'graph', 'init', 'optimize']) assert.ok(first.timings[phase] >= 0, phase);
 });
 
-test('runUMAP: onEpoch sees every epoch, and returning false stops the run', TODO, () => {
+test('runUMAP: onEpoch sees every epoch, and returning false stops the run', () => {
   const X = blobs(120, 6, 3, 32);
   const seen = [];
   runUMAP(X, { nEpochs: 30, onEpoch: (Y, epoch) => { seen.push(epoch); } });
@@ -606,7 +599,7 @@ test('runUMAP: onEpoch sees every epoch, and returning false stops the run', TOD
   assert.equal(calls, 4);
 });
 
-test("runUMAP on the 600 test cells: trustworthiness within 0.02 of umap-learn's", TODO, () => {
+test("runUMAP on the 600 test cells: trustworthiness within 0.02 of umap-learn's", () => {
   const { Y, init, graph } = runUMAP(SUBSET);       // every default: 15 neighbors, min_dist 0.1, 500 epochs, seed 42
   assert.equal(init, 'spectral');
   assert.ok(graph.weights.length > 6500 && graph.weights.length < 7500, `${graph.weights.length} edges (umap-learn keeps 6,998)`);
@@ -615,7 +608,7 @@ test("runUMAP on the 600 test cells: trustworthiness within 0.02 of umap-learn's
   assert.ok(Math.abs(trust - want) < 0.02, `trustworthiness ${trust.toFixed(4)}, umap-learn ${want.toFixed(4)}`);
 });
 
-test('runUMAP on all 2,638 cells: time per phase (printed, not asserted)', TODO, (t) => {
+test('runUMAP on all 2,638 cells: time per phase (printed, not asserted)', (t) => {
   const { Y, timings, init } = runUMAP(PCA);
   const total = Object.values(timings).reduce((sum, ms) => sum + ms, 0);
   const trust = trustworthiness(squaredDistances(PCA), squaredDistances(toRows(Y)), reference.k);

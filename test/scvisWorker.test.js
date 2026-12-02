@@ -21,11 +21,9 @@ if (tf) {
   globalThis.tf = tf;         // what the worker's tensorFlow() looks for before the CDN
 }
 
-// tsneLossOnBatch is a stub for the author to write (src/scvis.js). The
-// worker trains without the t-SNE term while it is, so most tests here run
-// either way; the ones that need the term are marked `todo`. Once the
-// function is written and they pass, delete TODO from each of them.
-const TODO = { ...NEEDS_TF, todo: 'tsneLossOnBatch is still a stub in src/scvis.js' };
+// Is tsneLossOnBatch a stub (a function that throws 'TODO: implement')? It is
+// not, but the worker still trains without the t-SNE term, and says so, if it
+// ever is again; the assertions below that depend on it check both cases.
 const STUBBED = tf ? !isTsneLossWritten() : false;
 
 // runControl.js keeps a MessageChannel open so it can yield between slices of
@@ -315,11 +313,10 @@ test('a t-SNE weight of 0 trains a plain autoencoder and reports no t-SNE term',
 
 
 /**********************************************
- *     With the t-SNE term: need              *
- *     tsneLossOnBatch                        *
+ *            With the t-SNE term             *
  **********************************************/
 
-test('with tsneLossOnBatch written, frames carry the t-SNE term and the note no longer says it is off', { ...TODO, timeout: 120000 }, async () => {
+test('with tsneLossOnBatch written, frames carry the t-SNE term and the note no longer says it is off', { ...NEEDS_TF, timeout: 120000 }, async () => {
   assert.equal(STUBBED, false, 'tsneLossOnBatch is still a stub');
   cursor = inbox.length;
   send(startMsg(90, { epochs: 6 }));
@@ -331,7 +328,7 @@ test('with tsneLossOnBatch written, frames carry the t-SNE term and the note no 
   assert.ok(!note.includes('t-SNE term off'));
 });
 
-test('a perplexity too large for the minibatch is an error once the t-SNE term is on', { ...TODO, timeout: 120000 }, async () => {
+test('a perplexity too large for the minibatch is an error once the t-SNE term is on', { ...NEEDS_TF, timeout: 120000 }, async () => {
   assert.equal(STUBBED, false, 'tsneLossOnBatch is still a stub');
   cursor = inbox.length;
   send(startMsg(91, { perplexity: 20 }));                 // the limit is 40 / 3 = 13.3
