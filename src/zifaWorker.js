@@ -20,7 +20,7 @@
 //         phase: 'loading counts' | 'normalizing' | 'initializing' | 'EM' | 'scoring' | 'done'
 //                (or 'paused' | 'stopped')
 //         progress: iterations done / maxIter during 'EM', otherwise null
-//         note: sent with 'EM' while updateLambda in zifa.js is a stub
+//         note: sent with 'EM' if updateLambda in zifa.js is ever a stub again
 //           ("lambda fixed: update not written yet"), and with 'scoring',
 //           where it says what the trustworthiness is measured against.
 //     { type: 'frame', runId, iter, positions, logLikelihood, lambda }
