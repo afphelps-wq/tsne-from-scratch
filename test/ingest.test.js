@@ -243,6 +243,21 @@ function numericTable(n, d, seed = 3) {
   return new File([`${lines.join('\n')}\n`], 'groups.csv');
 }
 
+test('a label column with more categories than cells to keep cannot be stratified by: uniform, and the notes say why', async () => {
+  // 400 cells; the text column "clone" has 200 values, two cells each. With
+  // 100 cells kept, one cell of each clone is impossible.
+  const rng = mulberry32(11);
+  const lines = ['cell,f0,f1,f2,f3,f4,clone'];
+  for (let i = 0; i < 400; i++) lines.push(`cell${i},${Array.from({ length: 5 }, () => randn(rng).toFixed(3)).join(',')},clone${i % 200}`);
+  const { dataset: ds } = await load([new File([`${lines.join('\n')}\n`], 'clones.csv')], null, { cap: 100 });
+  assert.equal(checkDataset(ds), ds);
+  assert.equal(ds.n, 100);
+  assert.equal(ds.labelColumns[0].name, 'clone');
+  assert.match(ds.notes.join('\n'), STRATIFIED_STUBBED
+    ? /Subsampled 400 -> 100 cells \(seed 42, uniform: stratifiedSubsample not written yet\)\./
+    : /Subsampled 400 -> 100 cells \(seed 42, uniform: "clone" has 200 categories, too many to keep one cell of each\)\./);
+});
+
 test('a 12,000-cell table is subsampled to exactly 5,000, the same 5,000 every time', async () => {
   const file = numericTable(12000, 5);
   const { dataset: ds } = await load([file]);

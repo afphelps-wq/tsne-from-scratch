@@ -63,13 +63,13 @@
       <h3 class="card-subtitle">Written by hand</h3>
       <ul class="card-list">
         <li>The t-SNE algorithm itself, <code>src/tsne.js</code>: the neighbor probabilities, the gradient, the optimizer. The project's prompt log states that no algorithm code there was written by AI.</li>
-        <li>Two functions of the preprocessing for uploaded data, <code>highlyVariableGenes</code> and <code>stratifiedSubsample</code>, are set aside for the author and are not written yet. Until they are, the page uses a simpler stand-in for each and says so in the dataset's notes.</li>
       </ul>
       <h3 class="card-subtitle">Written by AI (Claude Code)</h3>
       <ul class="card-list">
         <li>The tab framework: the registry of algorithms, the data loaders, and the page script that builds the controls from them.</li>
-        <li>UMAP, scvis and ZIFA, each from its paper, with its Web Worker, and the shared scoring and Compare tab. Four of their functions were first set aside for the author and then written by Claude at the author's request; a comment on each says so.</li>
+        <li>UMAP, scvis and ZIFA, each from its paper, with its Web Worker, and the shared scoring and Compare tab.</li>
         <li>"Use your own data": the file parsers, the preprocessing that follows scanpy's workflow, the upload dialog, and the limits that keep a run inside the browser's memory.</li>
+        <li>Six functions that were first set aside for the author to write by hand: four in UMAP, scvis and ZIFA, and two in the preprocessing of uploaded data. All six were then written by Claude at the author's request; a comment on each says so.</li>
         <li>The tests for all of the above, and this site's layout and styling.</li>
       </ul>
       <p>The prompts are recorded in <a href="https://github.com/afphelps-wq/tsne-from-scratch/blob/main/prompt_log.md">the prompt log</a>.</p>
