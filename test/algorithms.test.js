@@ -144,10 +144,16 @@ test('readouts and the chart name things that exist', () => {
     for (const readout of entry.readouts) {
       const where = `entry "${entry.id}", readout "${readout.id}"`;
       assert.ok(isText(readout.id) && isText(readout.label) && isText(readout.field), `${where}: id, label and field`);
-      assert.ok(readout.from === 'frame' || readout.from === 'metrics', `${where}: from must be 'frame' or 'metrics'`);
+      assert.ok(['frame', 'metrics', 'preservation'].includes(readout.from), `${where}: from must be 'frame', 'metrics' or 'preservation'`);
       if ('digits' in readout) assert.ok(Number.isInteger(readout.digits) && readout.digits >= 0, `${where}: digits`);
       if ('outOf' in readout) assert.ok(optionNames.has(readout.outOf), `${where}: outOf "${readout.outOf}" is not a setting or control`);
     }
+
+    // The two scores of src/metrics.js, last and in the same words on every tab.
+    assert.deepEqual(entry.readouts.slice(-2).map(({ id, label, from, field }) => ({ id, label, from, field })), [
+      { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness' },
+      { id: 'kept', label: 'Neighbors kept', from: 'preservation', field: 'mean' },
+    ], `entry "${entry.id}": the two scores`);
 
     if (entry.chart) {
       const where = `entry "${entry.id}", chart`;

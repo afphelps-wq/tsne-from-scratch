@@ -62,7 +62,8 @@
 //             'stopped') are in SHARED_PHASES below.
 //   readouts  the numbers in the status panel, left to right. Each one shows
 //             a field of a worker message:
-//               from    'frame' or 'metrics': which message type carries it
+//               from    'frame', 'metrics' or 'preservation': which message
+//                       type carries it
 //               field   the property of that message to show
 //               digits  decimal places (leave out for a whole number)
 //               outOf   (optional) the name of a setting or option; the
@@ -70,7 +71,9 @@
 //               withK   (optional) true to append " (k = 10)" from the
 //                       message's k
 //             A message whose field is null or missing leaves the readout
-//             as it is.
+//             as it is. Every tab ends with the two scores every worker
+//             computes the same way (src/metrics.js): trustworthiness, and
+//             the mean share of its neighbors a cell kept.
 //   chart     (optional) a line chart of one 'frame' field against iteration,
 //             drawn under the readouts by src/klChart.js:
 //               field     the frame property to plot
@@ -150,6 +153,7 @@ export const ALGORITHMS = [
       { id: 'iteration', label: 'Iteration', from: 'frame', field: 'iter', outOf: 'iterations' },
       { id: 'kl', label: 'KL divergence', from: 'frame', field: 'kl', digits: 3 },
       { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
+      { id: 'kept', label: 'Neighbors kept', from: 'preservation', field: 'mean', digits: 3, withK: true },
     ],
     chart: {
       field: 'kl',
@@ -191,6 +195,7 @@ export const ALGORITHMS = [
     readouts: [
       { id: 'epoch', label: 'Epoch', from: 'frame', field: 'iter', outOf: 'nEpochs' },
       { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
+      { id: 'kept', label: 'Neighbors kept', from: 'preservation', field: 'mean', digits: 3, withK: true },
     ],
   },
   {
@@ -248,6 +253,7 @@ export const ALGORITHMS = [
       { id: 'elbo', label: 'ELBO', from: 'frame', field: 'elbo', digits: 1 },
       { id: 'tsne', label: 't-SNE term', from: 'frame', field: 'tsne', digits: 3 },
       { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
+      { id: 'kept', label: 'Neighbors kept', from: 'preservation', field: 'mean', digits: 3, withK: true },
     ],
     ringLabel: 'Held out of training, placed by the network afterwards',
   },
@@ -286,6 +292,7 @@ export const ALGORITHMS = [
       { id: 'logLikelihood', label: 'Log-likelihood', from: 'frame', field: 'logLikelihood', digits: 0 },
       { id: 'lambda', label: 'lambda', from: 'frame', field: 'lambda', digits: 4 },
       { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
+      { id: 'kept', label: 'Neighbors kept', from: 'preservation', field: 'mean', digits: 3, withK: true },
     ],
   },
 ];
