@@ -349,6 +349,54 @@ test('highlyVariableGenes returns every usable gene when asked for more than the
   assert.equal(new Set(genes).size, genes.length);
 });
 
+test('highlyVariableGenes: a gene alone in its bin scores 1 (so such genes tie, and go by column), and a gene no cell expresses is never returned', TODO_HVG, () => {
+  // Column 0: counts 1, 0, 3 (a low level). Column 1: no cell has it.
+  // Column 2: counts 100, 300, 200 (a high level). Column 3: 9, 0, 0.
+  // The three expressed genes have levels ln(1 + mean) of about 0.85, 5.3
+  // and 1.4, far enough apart that each is alone in one of the 20 bins.
+  const log = csrOf([[1, 0, 100, 9], [0, 0, 300, 0], [3, 0, 200, 0]].map((row) => row.map(Math.log1p)), Float32Array);
+  assert.deepEqual(Array.from(highlyVariableGenes(log, 10)), [0, 2, 3], 'all score exactly 1: column order');
+  assert.deepEqual(Array.from(highlyVariableGenes(log, 2)), [0, 2]);
+  assert.deepEqual(Array.from(highlyVariableGenes(log, 0)), []);
+  // A matrix without genes, and a request that is not a whole number.
+  const empty = { nRows: 3, nCols: 0, nnz: 0, indptr: new Uint32Array(4), indices: new Uint16Array(0), data: new Float32Array(0) };
+  assert.deepEqual(Array.from(highlyVariableGenes(empty, 5)), []);
+  assert.throws(() => highlyVariableGenes(log, 1.5), /nTop must be a whole number of genes, got 1.5/);
+  assert.throws(() => highlyVariableGenes(log, -1), RangeError);
+});
+
+test("highlyVariableGenes scores a gene against the genes of its own bin: a z-score of the log dispersions", TODO_HVG, () => {
+  // 6 cells. Columns 0 to 23: counts 10 - s, 10 + s, 10 - s, 10 + s, 10, 10
+  // with s = (j + 1) / 8, so every gene has mean 10 and variance 4 s^2 / 5:
+  // the same level, more spread the larger j is. Column 24 (counts 3 in one
+  // cell) and column 25 (thousands) are far below and far above, so that
+  // the 20 bins are wide and the 24 genes fall well inside one of them
+  // (level ln 11 = 2.40, in the bin from 2.21 to 2.56).
+  const table = Array.from({ length: 6 }, () => new Array(26).fill(0));
+  const spreads = Array.from({ length: 24 }, (_, j) => (j + 1) / 8);
+  spreads.forEach((s, j) => [10 - s, 10 + s, 10 - s, 10 + s, 10, 10].forEach((count, cell) => { table[cell][j] = count; }));
+  table[0][24] = 3;
+  [1000, 3000, 2000, 2500, 1500, 2000].forEach((count, cell) => { table[cell][25] = count; });
+  const genes = Array.from(highlyVariableGenes(csrOf(table.map((row) => row.map(Math.log1p)), Float32Array), 26));
+  assert.equal(genes.length, 26);
+
+  // Within the bin, a larger variance is a larger score: 23 first, 0 last.
+  assert.deepEqual(genes.filter((gene) => gene < 24), Array.from({ length: 24 }, (_, at) => 23 - at));
+
+  // The score, worked out here: dispersion = ln(variance / mean) = ln(0.08 s^2),
+  // minus the average of the 24, over their standard deviation (n - 1).
+  const dispersions = spreads.map((s) => Math.log(0.08 * s * s));
+  const average = dispersions.reduce((a, b) => a + b) / 24;
+  const deviation = Math.sqrt(dispersions.reduce((a, d) => a + (d - average) ** 2, 0) / 23);
+  const scores = dispersions.map((d) => (d - average) / deviation);
+  assert.ok(scores.every((score) => Math.abs(score - 1) > 0.01), 'no gene of the example scores close enough to 1 for rounding to decide');
+  // Columns 24 and 25 are each alone in a bin and score exactly 1: they come
+  // after every gene that scores above 1, in column order.
+  const above = scores.filter((score) => score > 1).length;
+  assert.equal(above, 2, 'the two most spread genes score above 1');
+  assert.deepEqual(genes.slice(above, above + 2), [24, 25]);
+});
+
 test('varianceRanking: largest variance of the log values first, ties by column, constant genes left out', () => {
   //             g0 g1 g2 g3 g4
   const table = [[0, 5, 1, 2, 0],

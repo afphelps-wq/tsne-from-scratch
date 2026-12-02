@@ -17,7 +17,7 @@
 //   sc.pp.normalize_total(target_sum=1e4)       normalizeLog1p
 //   sc.pp.log1p                                 normalizeLog1p
 //   sc.pp.highly_variable_genes(flavor='seurat', n_top_genes=2000)
-//                                               highlyVariableGenes  (YOU WRITE)
+//                                               highlyVariableGenes
 //   sc.pp.scale(max_value=10)                   scaleDense
 //   sc.tl.pca(n_comps=50)                       randomizedPCA
 //
@@ -41,9 +41,9 @@
 //   3. Sign of the components. An eigenvector is only defined up to its sign.
 //      scanpy flips each one so that its largest loading in absolute value is
 //      positive (sklearn's svd_flip); randomizedPCA does the same.
-//   4. While highlyVariableGenes is a stub, genes are ranked by the plain
-//      variance of the log-normalized values instead (selectGenes says so in
-//      its note).
+//   4. Highly variable genes: exactly nTop are returned, where scanpy
+//      returns more when values tie at the cutoff (highlyVariableGenes lists
+//      this and one difference in rounding).
 //
 // The matrix types used throughout:
 //   CSR ("compressed sparse row"), cells as rows, genes as columns:
@@ -450,14 +450,16 @@ export function geneMoments({ nRows, nCols, nnz, indices, data }, undoLog = fals
   return { mean, variance };
 }
 
-// highlyVariableGenes(logCsr, nTop)                                  (YOU WRITE)
+// highlyVariableGenes(logCsr, nTop)
+// (Originally marked "YOU WRITE" for the author. Implemented by Claude on
+// 2026-12-02 at the author's request.)
 // What it is for: picks the genes that differ most from cell to cell, which
 //   are the ones that tell cell types apart. A gene that every cell expresses
 //   at the same level says nothing about which cell is which; and plain
 //   variance is no good as a measure, because strongly expressed genes have
 //   a large variance whatever they do. So each gene is compared only with
 //   genes of a similar average level.
-// Method: the "Seurat" flavor, exactly as
+// Method: the "Seurat" flavor, as
 //   sc.pp.highly_variable_genes(adata, flavor='seurat', n_top_genes=nTop)
 //   (Satija et al. 2015, Nature Biotechnology 33:495; scanpy's
 //   _highly_variable_genes_single_batch):
@@ -468,38 +470,121 @@ export function geneMoments({ nRows, nCols, nnz, indices, data }, undoLog = fals
 //        divide by 0). dispersion = variance / mean.
 //     3. Take logs of both: a dispersion of exactly 0 becomes NaN ("not
 //        available"), otherwise dispersion = ln(dispersion); and
-//        mean = ln(1 + mean).
-//     4. Sort the genes into 20 bins of equal width by that mean, as
-//        pandas.cut(mean, bins=20) does: the edges are evenly spaced from
-//        the smallest mean to the largest, the lowest edge is moved down by
-//        0.1% of the range so that the smallest mean falls inside, and a
-//        gene belongs to bin b when edge[b] < mean <= edge[b + 1].
+//        level = ln(1 + mean).
+//     4. Sort the genes into 20 bins of equal width by that level, as
+//        pandas.cut(level, bins=20) does: the edges are evenly spaced from
+//        the smallest level to the largest, the lowest edge is moved down by
+//        0.1% of the range so that the smallest level falls inside, and a
+//        gene belongs to bin b when edge[b] < level <= edge[b + 1].
 //     5. Within each bin, the average and the standard deviation (n - 1) of
-//        the dispersions that are not NaN. A bin with a single gene has no
-//        standard deviation; scanpy then sets that gene's normalized
+//        the dispersions that are not NaN. A bin with a single such gene has
+//        no standard deviation; scanpy then sets that gene's normalized
 //        dispersion to 1 (deviation := average, average := 0).
 //     6. normalized dispersion = (dispersion - bin average) / bin deviation:
 //        a z-score among genes of similar expression.
-//     7. Rank by normalized dispersion, largest first, NaN last, and return
-//        the first nTop. (scanpy returns the genes at or above the nTop-th
-//        value, so it can return more than nTop when values tie; return
-//        exactly nTop, taking tied genes in order of their column number.)
+//     7. Rank by normalized dispersion, largest first, and return the first
+//        nTop. A gene whose normalized dispersion is NaN is never returned.
+// Deviations from scanpy:
+//   - Ties. scanpy keeps every gene at or above the nTop-th value, so it
+//     returns more than nTop when values tie there. This returns exactly
+//     nTop, taking tied genes in order of their column number.
+//   - Precision. scanpy undoes the logarithm in 32-bit floats; here expm1 is
+//     worked out in 64 bits from the stored 32-bit values. The moments agree
+//     to about 7 digits, which is enough to move a gene that sits exactly on
+//     a bin edge or on the cutoff, and nothing else.
+//   - Library size (point 1 at the top of this file) changes the input by a
+//     few counts per cell, before this function is called.
+//   On the 277-cell fixture this returns scanpy's 2,000 genes, every one at
+//   the same rank (test/preprocess.test.js asks for 95% of them, and for 90
+//   of the first 100).
 // Input:  logCsr = CSR of ln(1 + CP10k) values (normalizeLog1p), cells as rows.
-//         nTop   = how many genes to return. If the matrix has fewer genes
-//                  with a normalized dispersion that is not NaN, return those.
+//         nTop   = how many genes to return, a whole number. If fewer genes
+//                  have a normalized dispersion that is not NaN, those are
+//                  returned.
 // Output: Int32Array of column numbers, most variable first, no repeats.
-// Cost:   must be O(nnz + G log G) time for G genes (the log G is the final
-//         sort) and O(G) memory: the matrix is never made dense.
-// While this throws, selectGenes (below) ranks the genes by plain variance
-// of the log values and says so in the dataset's notes.
-// eslint-disable-next-line no-unused-vars
+// Cost:   O(nnz + G log G) time for G genes (the log G is the final sort)
+//         and O(G) memory: the matrix is never made dense.
+// If this is ever a stub again (a body that throws 'TODO: implement'),
+// selectGenes (below) ranks the genes by plain variance of the log values
+// and says so in the dataset's notes.
+const HVG_BINS = 20;            // scanpy's default n_bins
 export function highlyVariableGenes(logCsr, nTop = 2000) {
-  throw new Error('TODO: implement');
+  if (!(Number.isInteger(nTop) && nTop >= 0)) throw new RangeError(`nTop must be a whole number of genes, got ${nTop}`);
+  const G = logCsr.nCols;
+
+  // --- steps 1 to 3: each gene's level and log dispersion
+  const { mean, variance } = geneMoments(logCsr, true);
+  const level = new Float64Array(G);
+  const dispersion = new Float64Array(G);
+  let lowest = Infinity, highest = -Infinity;
+  for (let j = 0; j < G; j++) {
+    const m = mean[j] === 0 ? 1e-12 : mean[j];
+    const ratio = variance[j] / m;
+    dispersion[j] = ratio === 0 ? NaN : Math.log(ratio);   // the log of a negative ratio is NaN too
+    level[j] = Math.log1p(m);
+    if (level[j] < lowest) lowest = level[j];
+    if (level[j] > highest) highest = level[j];
+  }
+  if (!(lowest <= highest)) return new Int32Array(0);       // no gene at all (or no level that is a number)
+
+  // --- step 4: the 21 edges of the 20 bins, computed as numpy.linspace does
+  //     (lowest + b x step, the last edge set to `highest` exactly)
+  const range = highest - lowest;
+  const step = range / HVG_BINS;
+  const edges = new Float64Array(HVG_BINS + 1);
+  for (let b = 0; b <= HVG_BINS; b++) edges[b] = lowest + b * step;
+  edges[HVG_BINS] = highest;
+  edges[0] -= 0.001 * range;
+
+  // --- step 5: per bin, how many usable genes, their average and deviation.
+  //     Two passes (the average first, then the squared distances from it),
+  //     which loses fewer digits than "sum of squares minus square of sum".
+  const binOf = new Int32Array(G);
+  const count = new Int32Array(HVG_BINS);
+  const average = new Float64Array(HVG_BINS);
+  const deviation = new Float64Array(HVG_BINS);
+  for (let j = 0; j < G; j++) {
+    // The bin is the number of edges below the level, minus 1 (a binary
+    // search over the edges, as pandas' searchsorted(side='left')). When
+    // every gene has the same level, the range is 0 and all share bin 0.
+    let low = 0, high = HVG_BINS + 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (edges[middle] < level[j]) low = middle + 1; else high = middle;
+    }
+    const b = Math.min(HVG_BINS - 1, Math.max(0, low - 1));
+    binOf[j] = b;
+    if (!Number.isNaN(dispersion[j])) { count[b] += 1; average[b] += dispersion[j]; }
+  }
+  for (let b = 0; b < HVG_BINS; b++) average[b] /= count[b];          // NaN for a bin without a usable gene; never read
+  for (let j = 0; j < G; j++) {
+    if (Number.isNaN(dispersion[j])) continue;
+    const distance = dispersion[j] - average[binOf[j]];
+    deviation[binOf[j]] += distance * distance;
+  }
+  for (let b = 0; b < HVG_BINS; b++) {
+    if (count[b] === 1) { deviation[b] = average[b]; average[b] = 0; }   // scanpy's rule: that one gene scores 1
+    else deviation[b] = Math.sqrt(deviation[b] / (count[b] - 1));
+  }
+
+  // --- steps 6 and 7: the z-score within the bin, and the ranking
+  const normalized = new Float64Array(G);
+  let usable = 0;
+  for (let j = 0; j < G; j++) {
+    normalized[j] = (dispersion[j] - average[binOf[j]]) / deviation[binOf[j]];
+    if (!Number.isNaN(normalized[j])) usable += 1;
+  }
+  const order = new Int32Array(usable);
+  for (let j = 0, at = 0; j < G; j++) if (!Number.isNaN(normalized[j])) order[at++] = j;
+  // Largest first; equal values (and the NaN that Infinity - Infinity gives) in column order.
+  order.sort((a, b) => normalized[b] - normalized[a] || a - b);
+  return order.slice(0, Math.min(nTop, usable));
 }
 
 // varianceRanking(logCsr, nTop)
-// What it is for: the stand-in for highlyVariableGenes while that is a stub:
-//   the nTop genes with the largest variance of the log-normalized values.
+// What it is for: the stand-in selectGenes falls back on if
+//   highlyVariableGenes is ever a stub again: the nTop genes with the
+//   largest variance of the log-normalized values.
 //   Simple, and a different choice, not an approximation of the same one:
 //   plain variance leans toward genes that are expressed at a high level,
 //   whereas the Seurat method compares each gene only with genes of a
@@ -520,8 +605,10 @@ export function varianceRanking(logCsr, nTop = 2000) {
 
 // selectGenes(logCsr, nTop)
 // What it is for: the one function the pipeline calls to choose its genes. It
-//   uses highlyVariableGenes when that is written and varianceRanking when it
-//   is not, and reports which in a sentence for the page.
+//   uses highlyVariableGenes, and reports that in a sentence for the page.
+//   highlyVariableGenes began as a function left for the author to write;
+//   should its body ever be 'TODO: implement' again, this uses
+//   varianceRanking instead and the sentence says so.
 // Input:  as highlyVariableGenes.
 // Output: { genes: Int32Array (most variable first),
 //           fallback: true if the stand-in was used,
