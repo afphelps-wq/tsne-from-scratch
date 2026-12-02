@@ -13,7 +13,7 @@ import {
   geneMoments, highlyVariableGenes, varianceRanking, selectGenes,
   scaleDense, createRandomizedPCA, randomizedPCA, choosePowerIters,
   centerColumns, numericToPca, looksLikeCounts, MAX_COLUMNS, MIN_COUNT_COLUMNS,
-  subsample, stratifiedSubsample, describeSubsample, kmeans,
+  subsample, stratifiedSubsample, countCategories, describeSubsample, kmeans,
 } from '../src/preprocess.js';
 
 const fixture = (path) => new URL(`./fixtures/${path}`, import.meta.url);
@@ -834,6 +834,70 @@ test('stratifiedSubsample is decided by the seed: same seed same cells, another 
   const kept = stratifiedSubsample(gappy, 30, 1);
   assert.equal(kept.length, 30);
   assert.equal(kept.filter((row) => gappy[row] === 5).length, 10);
+});
+
+// Category k for sizes[k] cells, block after block; and how many cells of
+// each category a sample kept.
+const blocks = (sizes) => Int32Array.from(sizes.flatMap((size, code) => new Array(size).fill(code)));
+const keptPerCategory = (strata, kept, c) => {
+  const out = new Array(c).fill(0);
+  for (const row of kept) out[strata[row]] += 1;
+  return out;
+};
+
+test('stratifiedSubsample: how many cells each category keeps, on examples worked out by hand', TODO_STRATIFIED, () => {
+  const allocation = (sizes, cap) => {
+    const strata = blocks(sizes);
+    return keptPerCategory(strata, stratifiedSubsample(strata, cap, 3), sizes.length);
+  };
+  assert.deepEqual(allocation([50, 30, 20], 10), [5, 3, 2], 'shares that are whole numbers');
+  assert.deepEqual(allocation([5, 3, 2], 7), [4, 2, 1], 'shares 3.5, 2.1, 1.4: the cell left over goes to the largest fractional part');
+  assert.deepEqual(allocation([3, 3], 3), [2, 1], 'a tie goes to the lower category number');
+  assert.deepEqual(allocation([6, 3, 1], 5), [3, 1, 1], 'shares 3, 1.5, 0.5: the third is raised to 1, which uses up the half cell the second was owed');
+  assert.deepEqual(allocation([8, 46, 46], 10), [1, 5, 4], 'shares 0.8, 4.6, 4.6: the category raised to 1 is not given a second cell');
+  assert.deepEqual(allocation([1, 1, 1, 1, 48, 48], 10), [1, 1, 1, 1, 3, 3], 'four raised to 1 make two too many: one is taken back from each large category');
+  assert.deepEqual(allocation([1, 1, 1, 1, 1, 1, 1, 1, 1, 991], 10), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 'nine raised to 1: the large category gives back 8');
+  assert.deepEqual(allocation([0, 40, 0, 60], 5), [0, 2, 0, 3], 'category numbers that no cell has');
+});
+
+test('stratifiedSubsample: what it refuses, and the case with nothing to choose', TODO_STRATIFIED, () => {
+  assert.throws(() => stratifiedSubsample(blocks([2, 2, 2]), 2, 1), /cannot keep one cell of each of 3 categories in a sample of 2 cells/);
+  assert.throws(() => stratifiedSubsample(Int32Array.from([0, -1, 0]), 2, 1), /cell 1 has category -1/);
+  assert.throws(() => stratifiedSubsample(blocks([5, 5]), 0, 1), /cap must be a positive whole number, got 0/);
+  assert.deepEqual(Array.from(stratifiedSubsample(blocks([2, 3]), 5, 1)), [0, 1, 2, 3, 4], 'cap = n: every cell');
+  assert.deepEqual(Array.from(stratifiedSubsample(blocks([2, 3]), 9, 1)), [0, 1, 2, 3, 4], 'cap above n: every cell, not 9');
+});
+
+test('stratifiedSubsample picks the cells of a category uniformly: over many seeds each cell is kept about equally often', TODO_STRATIFIED, () => {
+  // 20 cells of category 0 and 10 of category 1, interleaved. 6 are kept: 4
+  // and 2, so every cell should be kept with probability 0.2.
+  const strata = Int32Array.from({ length: 30 }, (_, i) => (i % 3 === 2 ? 1 : 0));
+  const times = new Array(30).fill(0);
+  const seeds = 4000;
+  for (let seed = 0; seed < seeds; seed++) for (const row of stratifiedSubsample(strata, 6, seed)) times[row] += 1;
+  // 4,000 samples at probability 0.2: 800 expected, standard deviation 25.3.
+  times.forEach((count, row) => assert.ok(Math.abs(count - 800) < 5 * 25.3, `cell ${row} was kept ${count} times in ${seeds} samples`));
+});
+
+test('with more categories than cells to keep, subsample is uniform and describeSubsample says why', () => {
+  const strata = Int32Array.from({ length: 500 }, (_, i) => i % 250);       // 250 categories of 2 cells each
+  assert.equal(countCategories(strata), 250);
+  assert.equal(countCategories(Int32Array.from([4, 4, 9])), 2, 'numbers that no cell has are not counted');
+  assert.equal(countCategories(new Int32Array(0)), 0);
+  assert.deepEqual(subsample(500, 100, { seed: 5, strataCodes: strata }), subsample(500, 100, { seed: 5 }),
+    'one cell of each of 250 categories does not fit in 100: the plain uniform sample');
+  const described = describeSubsample(500, 100, { seed: 5, stratifiedBy: 'clone', categories: 250 });
+  assert.equal(described.fallback, STRATIFIED_STUBBED);
+  assert.equal(described.note, STRATIFIED_STUBBED
+    ? 'Subsampled 500 -> 100 cells (seed 5, uniform: stratifiedSubsample not written yet).'
+    : 'Subsampled 500 -> 100 cells (seed 5, uniform: "clone" has 250 categories, too many to keep one cell of each).');
+  if (!STRATIFIED_STUBBED) {
+    // As many categories as cells kept still fits: exactly one of each.
+    const kept = subsample(500, 250, { seed: 5, strataCodes: strata });
+    assert.equal(new Set(Array.from(kept, (row) => strata[row])).size, 250);
+    assert.equal(describeSubsample(500, 250, { seed: 5, stratifiedBy: 'clone', categories: 250 }).note,
+      'Subsampled 500 -> 250 cells (seed 5, stratified by "clone").');
+  }
 });
 
 test('describeSubsample says what was done, and whether stratifying was available', () => {
