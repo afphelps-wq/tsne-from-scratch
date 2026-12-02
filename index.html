@@ -3,16 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>t-SNE from scratch</title>
+  <title>t-SNE from scratch, with UMAP, scvis and ZIFA</title>
+  <meta name="description" content="Four ways to draw the same 2,638 blood cells in 2D, running in your browser: t-SNE, UMAP, scvis and ZIFA, with their scores side by side.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="page">
     <header>
       <h1 class="page-title">t-SNE from scratch</h1>
+      <!-- The page began as t-SNE alone and kept its name; this line says what else is here. -->
+      <p class="page-tagline">Four ways to draw the same 2,638 blood cells in 2D: t-SNE, UMAP, scvis and ZIFA.</p>
       <!-- One tab per algorithm, built by main.js from src/algorithms.js. -->
       <nav class="tab-bar" role="tablist" aria-label="Algorithm"></nav>
     </header>
+
+    <!-- Shown only where scripts are switched off: without them there is no page. -->
+    <noscript><p class="error-banner">This page computes and draws everything in your browser, so it needs JavaScript. Turn it on and reload.</p></noscript>
 
     <!-- Everything in here belongs to the selected tab. main.js fills it from
          that tab's entry in src/algorithms.js and from the tab's own state. -->
@@ -88,6 +95,10 @@
         <p class="compare-note">Trustworthiness is 1 when every cell's 10 nearest neighbors in the picture are also among its 10 nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its 10 nearest in the data, the share still among its 10 nearest in the picture, averaged over cells. Both are measured against the 50 principal components, for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js.</p>
       </div>
     </div>
+
+    <footer class="page-footer">
+      <p>Data: PBMC3k, 2,638 human blood cells measured by 10x Genomics, as prepared by scanpy. Nothing is uploaded: every picture is computed in your browser. <a href="https://github.com/afphelps-wq/tsne-from-scratch">Source code on GitHub</a>.</p>
+    </footer>
   </main>
 
   <p class="tooltip is-hidden" role="tooltip"></p>
