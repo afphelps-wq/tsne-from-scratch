@@ -6,9 +6,64 @@
   <title>t-SNE from scratch, with UMAP, scvis and ZIFA</title>
   <meta name="description" content="Four ways to draw the same 2,638 blood cells in 2D, running in your browser: t-SNE, UMAP, scvis and ZIFA, with their scores side by side.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <!-- The two typefaces of the page (style.css: --font-body, --font-mono).
+       If this request fails, the system fonts named after them are used. -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- .site holds everything between the top of the page and its end.
+       .shell is the rounded body around the playground. The <main> inside it,
+       and everything in that, is the app: main.js, compare.js and upload.js
+       look its elements up by class, so nothing in there is renamed or moved. -->
+  <!-- The top bar: the brand, the page's sections, and which data is loaded
+       (main.js keeps the readout on the right in step with the dataset). -->
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <a class="brand" href="./">
+        <span class="brand-dot"></span>
+        <span class="brand-name">t-SNE / from scratch</span>
+        <span class="brand-sub">Dimensionality reduction playground</span>
+      </a>
+      <nav class="top-nav" aria-label="Sections">
+        <a class="top-nav-link" href="#playground">Playground</a>
+        <a class="top-nav-link" href="#how">How it works</a>
+        <a class="top-nav-link" href="#results">Results</a>
+        <!-- .top-nav-link-keep: the one link that stays when the window is narrow -->
+        <a class="top-nav-link top-nav-link-keep" href="about.html">About</a>
+      </nav>
+      <p class="top-readout"><span class="visually-hidden">Dataset: </span><span class="top-readout-name">PBMC3k</span> <span aria-hidden="true">&middot;</span> <span class="top-readout-cells">2,638</span><span class="visually-hidden"> cells</span></p>
+    </div>
+  </header>
+
+  <div class="site">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-text">
+      <p class="eyebrow">15-113 &middot; Project 3</p>
+      <h1 class="hero-title" id="hero-title">t-SNE, written from scratch.</h1>
+      <!-- The same sentence as the playground's .page-tagline, which is not shown (style.css). -->
+      <p class="hero-sub">Four ways to draw single cells in 2D: t-SNE, UMAP, scvis and ZIFA, on PBMC3k or your own data.</p>
+      <div class="hero-actions">
+        <a class="button button-primary" href="#playground">Run it &#9656;</a>
+        <a class="button" href="#how">How it works</a>
+      </div>
+    </div>
+    <!-- A still picture of what the playground draws: three clusters on a
+         dot grid. Decoration only, so it is hidden from screen readers. The
+         three colors are cell-type colors of the built-in data (style.css). -->
+    <div class="hero-card" aria-hidden="true">
+      <svg class="hero-plot" viewBox="0 0 360 300" role="presentation" focusable="false">
+            <g class="hero-dots hero-dots-a"><circle cx="114" cy="90" r="3.2"/><circle cx="95" cy="105" r="3.2"/><circle cx="109" cy="111" r="3.2"/><circle cx="84" cy="97" r="3.2"/><circle cx="99" cy="118" r="3.2"/><circle cx="121" cy="111" r="3.2"/><circle cx="110" cy="106" r="3.2"/><circle cx="118" cy="89" r="3.2"/><circle cx="136" cy="124" r="3.2"/><circle cx="142" cy="98" r="3.2"/><circle cx="129" cy="105" r="3.2"/><circle cx="98" cy="122" r="3.2"/><circle cx="102" cy="95" r="3.2"/><circle cx="118" cy="88" r="3.2"/><circle cx="105" cy="118" r="3.2"/><circle cx="134" cy="114" r="3.2"/><circle cx="133" cy="96" r="3.2"/><circle cx="131" cy="126" r="3.2"/><circle cx="134" cy="63" r="3.2"/><circle cx="142" cy="95" r="3.2"/><circle cx="87" cy="131" r="3.2"/><circle cx="121" cy="93" r="3.2"/><circle cx="86" cy="105" r="3.2"/><circle cx="114" cy="124" r="3.2"/><circle cx="135" cy="85" r="3.2"/><circle cx="138" cy="117" r="3.2"/><circle cx="120" cy="115" r="3.2"/><circle cx="121" cy="86" r="3.2"/><circle cx="104" cy="108" r="3.2"/><circle cx="109" cy="128" r="3.2"/><circle cx="110" cy="63" r="3.2"/><circle cx="102" cy="122" r="3.2"/><circle cx="102" cy="85" r="3.2"/><circle cx="112" cy="86" r="3.2"/></g>
+            <g class="hero-dots hero-dots-b"><circle cx="269" cy="93" r="3.2"/><circle cx="266" cy="118" r="3.2"/><circle cx="256" cy="84" r="3.2"/><circle cx="255" cy="81" r="3.2"/><circle cx="241" cy="68" r="3.2"/><circle cx="258" cy="88" r="3.2"/><circle cx="262" cy="97" r="3.2"/><circle cx="243" cy="96" r="3.2"/><circle cx="256" cy="93" r="3.2"/><circle cx="274" cy="72" r="3.2"/><circle cx="251" cy="94" r="3.2"/><circle cx="278" cy="63" r="3.2"/><circle cx="258" cy="59" r="3.2"/><circle cx="271" cy="72" r="3.2"/><circle cx="272" cy="83" r="3.2"/><circle cx="260" cy="105" r="3.2"/><circle cx="261" cy="85" r="3.2"/><circle cx="268" cy="108" r="3.2"/><circle cx="271" cy="76" r="3.2"/><circle cx="259" cy="71" r="3.2"/><circle cx="248" cy="84" r="3.2"/><circle cx="239" cy="85" r="3.2"/><circle cx="249" cy="98" r="3.2"/><circle cx="279" cy="85" r="3.2"/></g>
+            <g class="hero-dots hero-dots-c"><circle cx="200" cy="234" r="3.2"/><circle cx="229" cy="202" r="3.2"/><circle cx="199" cy="201" r="3.2"/><circle cx="245" cy="242" r="3.2"/><circle cx="214" cy="220" r="3.2"/><circle cx="210" cy="213" r="3.2"/><circle cx="209" cy="209" r="3.2"/><circle cx="249" cy="210" r="3.2"/><circle cx="205" cy="203" r="3.2"/><circle cx="207" cy="199" r="3.2"/><circle cx="215" cy="210" r="3.2"/><circle cx="240" cy="212" r="3.2"/><circle cx="208" cy="197" r="3.2"/><circle cx="224" cy="221" r="3.2"/><circle cx="213" cy="230" r="3.2"/><circle cx="199" cy="227" r="3.2"/><circle cx="225" cy="217" r="3.2"/><circle cx="243" cy="217" r="3.2"/><circle cx="182" cy="209" r="3.2"/><circle cx="205" cy="209" r="3.2"/><circle cx="227" cy="209" r="3.2"/><circle cx="227" cy="209" r="3.2"/><circle cx="212" cy="218" r="3.2"/><circle cx="232" cy="208" r="3.2"/><circle cx="195" cy="206" r="3.2"/><circle cx="204" cy="204" r="3.2"/><circle cx="203" cy="205" r="3.2"/><circle cx="210" cy="213" r="3.2"/><circle cx="198" cy="220" r="3.2"/><circle cx="207" cy="204" r="3.2"/></g>
+            <text class="hero-label" x="112" y="48">CD4 T cells</text>
+            <text class="hero-label" x="262" y="40">B cells</text>
+            <text class="hero-label" x="214" y="270">Monocytes</text>
+      </svg>
+    </div>
+  </section>
+
+  <div class="shell" id="playground">
   <main class="page">
     <header>
       <h1 class="page-title">t-SNE from scratch</h1>
@@ -125,6 +180,90 @@
     </footer>
     <p class="tooltip is-hidden" role="tooltip"></p>
   </main>
+  </div>
+
+  <!-- How it works: t-SNE in four steps. Each card has a number, a name, one
+       sentence, the formula as src/tsne.js computes it (van der Maaten &
+       Hinton 2008), and room for a few lines of prose.
+
+       AUTHOR: the prose is yours. Each card ends with an empty
+       <p class="step-prose"></p>: write your two or three lines inside it
+       (an empty one takes no room on the page). The one-sentence line above
+       each formula is a plain placeholder written by Claude; replace it with
+       your own wording if you like. -->
+  <section class="section" id="how" aria-labelledby="how-title">
+    <h2 class="section-title" id="how-title">How it works</h2>
+    <div class="steps">
+      <article class="card step-card">
+        <header class="step-header"><span class="step-number">01</span><h3 class="step-title">Similarities (P)</h3></header>
+        <p class="step-line">In the data, each cell picks its neighbors with a bell curve around itself.</p>
+        <p class="formula">p<sub>j|i</sub> = exp(&minus;&#8214;x<sub>i</sub> &minus; x<sub>j</sub>&#8214;&sup2; / 2&sigma;<sub>i</sub>&sup2;) / &Sigma;<sub>k&ne;i</sub> exp(&minus;&#8214;x<sub>i</sub> &minus; x<sub>k</sub>&#8214;&sup2; / 2&sigma;<sub>i</sub>&sup2;)<br>p<sub>ij</sub> = (p<sub>j|i</sub> + p<sub>i|j</sub>) / 2N</p>
+        <p class="step-prose"></p>
+      </article>
+      <article class="card step-card">
+        <header class="step-header"><span class="step-number">02</span><h3 class="step-title">Map (Q)</h3></header>
+        <p class="step-line">In the picture, the same question is asked with a heavier-tailed curve.</p>
+        <p class="formula">q<sub>ij</sub> = (1 + &#8214;y<sub>i</sub> &minus; y<sub>j</sub>&#8214;&sup2;)<sup>&minus;1</sup> / &Sigma;<sub>k&ne;l</sub> (1 + &#8214;y<sub>k</sub> &minus; y<sub>l</sub>&#8214;&sup2;)<sup>&minus;1</sup></p>
+        <p class="step-prose"></p>
+      </article>
+      <article class="card step-card">
+        <header class="step-header"><span class="step-number">03</span><h3 class="step-title">Gradient</h3></header>
+        <p class="step-line">Each dot is pulled toward the cells P says are near and pushed from the ones Q has too close.</p>
+        <p class="formula">C = &Sigma;<sub>i&ne;j</sub> p<sub>ij</sub> log(p<sub>ij</sub> / q<sub>ij</sub>)<br>&part;C/&part;y<sub>i</sub> = 4 &Sigma;<sub>j</sub> (p<sub>ij</sub> &minus; q<sub>ij</sub>)(y<sub>i</sub> &minus; y<sub>j</sub>)(1 + &#8214;y<sub>i</sub> &minus; y<sub>j</sub>&#8214;&sup2;)<sup>&minus;1</sup></p>
+        <p class="step-prose"></p>
+      </article>
+      <article class="card step-card">
+        <header class="step-header"><span class="step-number">04</span><h3 class="step-title">Exaggeration</h3></header>
+        <p class="step-line">For the first 250 of 1,000 iterations, P is multiplied by 12.</p>
+        <p class="formula">p<sub>ij</sub> &larr; 12 &middot; p<sub>ij</sub> &nbsp; while t &lt; 250</p>
+        <p class="step-prose"></p>
+      </article>
+    </div>
+  </section>
+
+  <!-- Results: three numbers from the built-in data at the page's default
+       settings (perplexity 30, seed 42, 1,000 iterations). The first two are
+       what the t-SNE tab shows when its run ends, and the end-to-end tests
+       check the second. The third is the "pass" line of `npm test` on the
+       commit that last touched it: update it when the count changes.
+
+       AUTHOR: the caption under each number is a placeholder; the prose slot
+       under the tiles is yours. -->
+  <section class="section" id="results" aria-labelledby="results-title">
+    <h2 class="section-title" id="results-title">Results</h2>
+    <div class="stats">
+      <div class="card stat-tile">
+        <p class="stat-label">KL divergence</p>
+        <p class="stat-value">2.122</p>
+        <p class="stat-caption">t-SNE on PBMC3k after 1,000 iterations.</p>
+      </div>
+      <div class="card stat-tile">
+        <p class="stat-label">Trustworthiness</p>
+        <p class="stat-value">0.898</p>
+        <p class="stat-caption">Of the same picture, at k = 10. 1 is perfect.</p>
+      </div>
+      <div class="card stat-tile">
+        <p class="stat-label">Tests passing</p>
+        <p class="stat-value">417</p>
+        <p class="stat-caption">Unit tests, plus 11 in a real browser.</p>
+      </div>
+    </div>
+    <p class="step-prose section-prose"></p>
+    <p class="section-actions"><a class="button" href="#compare">Compare all four &#9656;</a></p>
+  </section>
+  </div>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <!-- The same wording as the playground's .page-footer, which is not shown (style.css). -->
+      <p class="site-footer-text">Built-in data: PBMC3k, 2,638 human blood cells measured by 10x Genomics, as prepared by scanpy. Nothing is uploaded, your own files included: every picture is computed in your browser.</p>
+      <p class="site-footer-text">Parts of this project were written with AI assistance (Claude). Which parts is on the About page.</p>
+      <nav class="site-footer-nav" aria-label="Footer">
+        <a href="about.html">About</a>
+        <a href="https://github.com/afphelps-wq/tsne-from-scratch">Source on GitHub</a>
+      </nav>
+    </div>
+  </footer>
 
   <!-- The upload panel. src/upload.js fills the empty elements; the controls
        are declared in src/uploadPlan.js. A <dialog> opened with showModal()
@@ -137,7 +276,7 @@
     <p class="upload-privacy">Your files are read in this browser tab only. Nothing is uploaded.</p>
 
     <section class="upload-step" aria-labelledby="upload-files-title">
-      <h3 class="panel-title" id="upload-files-title">1. Files</h3>
+      <h3 class="panel-title" id="upload-files-title">01 Files</h3>
       <div class="drop-zone">
         <p class="drop-zone-text">Drop a 10x folder or one CSV/TSV file here, or</p>
         <div class="drop-zone-buttons">
@@ -157,7 +296,7 @@
     </section>
 
     <section class="upload-step upload-preview is-hidden" aria-labelledby="upload-preview-title">
-      <h3 class="panel-title" id="upload-preview-title">2. Preview</h3>
+      <h3 class="panel-title" id="upload-preview-title">02 Preview</h3>
       <p class="preview-summary"></p>
       <!-- A wide table scrolls sideways inside this box. tabindex makes the box
            a keyboard stop, so that it can be scrolled with the arrow keys. -->
@@ -167,12 +306,12 @@
     </section>
 
     <section class="upload-step upload-labels is-hidden" aria-labelledby="upload-labels-title">
-      <h3 class="panel-title" id="upload-labels-title">3. Labels</h3>
+      <h3 class="panel-title" id="upload-labels-title">03 Labels</h3>
       <div class="label-choices" role="radiogroup" aria-labelledby="upload-labels-title"></div>
     </section>
 
     <section class="upload-step upload-size is-hidden" aria-labelledby="upload-size-title">
-      <h3 class="panel-title" id="upload-size-title">4. Size</h3>
+      <h3 class="panel-title" id="upload-size-title">04 Size</h3>
       <p class="size-text" aria-live="polite"></p>
       <div class="size-controls"><!-- built by upload.js from SIZE_CONTROLS --></div>
     </section>

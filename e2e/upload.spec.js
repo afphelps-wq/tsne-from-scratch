@@ -42,6 +42,9 @@ test.beforeEach(async ({ context, page }) => {
     if (route.request().url() !== TF_CDN) return route.abort();
     return route.fulfill({ path: TF_LOCAL, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' } });
   });
+  // The page's two web fonts: answered with an empty stylesheet, so the page
+  // uses its fallback fonts and nothing is fetched from Google.
+  await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
   await page.goto('./#compare');
   await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
 });
@@ -119,6 +122,9 @@ test('1. a counts CSV: pick cell_type, run t-SNE, see a score and the CSV\'s cat
   await expect(dialog(page).locator('.size-text')).toContainText('under the 5,000 cap, all kept');
   await load(page);
   await expect(page.locator('.dataset-name')).toHaveText('Dataset: tiny_counts (300 cells, your data)');
+  // The top bar's readout names the same dataset.
+  await expect(page.locator('.top-readout-name')).toHaveText('tiny_counts');
+  await expect(page.locator('.top-readout-cells')).toHaveText('300');
 
   expect(await runTab(page, 't-SNE')).toBe('Done');
   await expect(readout(page, 'Iteration')).toHaveText('1000 / 1000');
@@ -249,6 +255,9 @@ test('7. "Back to PBMC3k" restores the built-in data: t-SNE ends at trustworthin
   await expect(page.getByRole('button', { name: 'Back to PBMC3k' })).toBeHidden();
   await expect(page.getByRole('tab', { name: 'ZIFA', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
 
+  await expect(page.locator('.top-readout-name')).toHaveText('PBMC3k');
+  await expect(page.locator('.top-readout-cells')).toHaveText('2,638');
+
   expect(await runTab(page, 't-SNE')).toBe('Done');
   await expect(readout(page, 'Trustworthiness')).toHaveText('0.898 (k = 10)');
   await expect(page.locator('.legend-title')).toHaveText('Cell types');
@@ -261,7 +270,7 @@ test('8. at 375 px the whole upload flow works, with no sideways scrolling', asy
   await chooseFiles(page, COUNTS_CSV);
   await expectNoSidewaysScroll(page);
   // Every step is on screen, one under the other.
-  for (const title of ['1. Files', '2. Preview', '3. Labels', '4. Size']) await expect(dialog(page).getByRole('heading', { name: title })).toBeVisible();
+  for (const title of ['01 Files', '02 Preview', '03 Labels', '04 Size']) await expect(dialog(page).getByRole('heading', { name: title })).toBeVisible();
   await dialog(page).getByRole('radio', { name: 'No labels: cluster with k-means' }).check();
   await dialog(page).getByLabel('Number of groups (k)').fill('5');
   await dialog(page).getByLabel('Number of groups (k)').dispatchEvent('change');
@@ -275,5 +284,66 @@ test('8. at 375 px the whole upload flow works, with no sideways scrolling', asy
   await expect(page.getByLabel('Color by', { exact: true }).locator('option')).toHaveText(['cell_type', 'k-means (k = 5)', 'One color (no labels)']);
   await expectNoSidewaysScroll(page);
   await page.getByText('About this dataset').click();
+  await expectNoSidewaysScroll(page);
+});
+
+test('9. the page around the playground: one heading, section links that do not switch tabs', async ({ page }) => {
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('t-SNE, written from scratch.');
+  await expect(page.locator('.top-readout')).toContainText('PBMC3k');
+  // The intro under the tab bar is the registry's, word for word.
+  await page.getByRole('tab', { name: 'UMAP', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'UMAP', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  // "Run it" and the top bar's link go to the playground; the tab on screen stays.
+  await page.getByRole('link', { name: /Run it/ }).click();
+  await expect(page).toHaveURL(/#playground$/);
+  await expect(page.getByRole('tab', { name: 'UMAP', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#playground')).toBeInViewport();
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Playground' }).click();
+  await expect(page.getByRole('tab', { name: 'UMAP', exact: true })).toHaveAttribute('aria-selected', 'true');
+  // The footer credits the data and says AI was used.
+  await expect(page.getByRole('contentinfo')).toContainText('10x Genomics');
+  await expect(page.getByRole('contentinfo')).toContainText('AI assistance');
+  await expectNoSidewaysScroll(page);
+});
+
+test('10. the About page: its five cards, the same top bar and footer, and the way back', async ({ page }) => {
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'About' }).click();
+  await expect(page).toHaveURL(/about\.html$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('About this project');
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Why this project', 'Data', 'What I wrote / what AI wrote', "How it's tested", 'Links']);
+  await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'About' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.top-readout')).toContainText('PBMC3k');
+  await expect(page.getByRole('contentinfo')).toContainText('AI assistance');
+  // The page has no script of its own.
+  expect(await page.locator('script').count()).toBe(0);
+  await expectNoSidewaysScroll(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expectNoSidewaysScroll(page);
+
+  // Back to the playground: the app is there and starts.
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Playground' }).click();
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
+});
+
+test('11. How it works and Results: four steps, three numbers, and a link that opens the Compare tab', async ({ page }) => {
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'How it works' }).click();
+  await expect(page.locator('#how')).toBeInViewport();
+  await expect(page.locator('#how .step-number')).toHaveText(['01', '02', '03', '04']);
+  await expect(page.locator('#how .step-title')).toHaveText(['Similarities (P)', 'Map (Q)', 'Gradient', 'Exaggeration']);
+  await expect(page.locator('#how .formula')).toHaveCount(4);
+
+  // The numbers of the Results tiles are the ones the app reports for the built-in data.
+  await expect(page.locator('#results .stat-label')).toHaveText(['KL divergence', 'Trustworthiness', 'Tests passing']);
+  await expect(page.locator('#results .stat-value').nth(1)).toHaveText('0.898');
+
+  // From the bottom of the page, "Compare all four" opens that tab and brings it into view.
+  await page.getByRole('tab', { name: 't-SNE', exact: true }).click();
+  await page.getByRole('link', { name: /Compare all four/ }).click();
+  await expect(page.getByRole('tab', { name: 'Compare' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.tab-bar')).toBeInViewport();
+  await expectNoSidewaysScroll(page);
+  await page.setViewportSize({ width: 375, height: 812 });
   await expectNoSidewaysScroll(page);
 });
