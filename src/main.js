@@ -15,6 +15,10 @@
 //     screen uses the CPU, and a tab you return to carries on where it stopped.
 //   - The URL hash is the tab's id (index.html#t-sne), so a tab can be linked
 //     to and the browser's back button steps through the tabs visited.
+//   - After the algorithms' tabs comes one that is not an algorithm:
+//     "Compare" (src/compare.js). It shows every tab's latest finished
+//     picture side by side. It has no worker and no state of its own; this
+//     file hands it each tab's `result`, captured when a run reports 'done'.
 //
 // When a worker is terminated: only when it has failed. A worker that threw
 // an uncaught error may be in any state, so the next Restart terminates it and
@@ -40,6 +44,7 @@ import { createRenderer, STYLE } from './renderer.js';
 import { createKlChart } from './klChart.js';
 import { ALGORITHMS, SHARED_PHASES } from './algorithms.js';
 import { load } from './data.js';
+import { createCompare } from './compare.js';
 
 /**********************************************
  *                 Settings                   *
@@ -51,6 +56,13 @@ const RESTART_DELAY_MS = 300;   // wait this long after the last slider movement
 const BLANK = '–';              // a readout with nothing to show yet
 const NO_POINTS = new Float32Array(0);   // what the plot shows for a tab that has no frame yet
 
+// The one tab that is not an algorithm. Its id is its URL hash, like theirs.
+const COMPARE = {
+  id: 'compare',
+  label: 'Compare',
+  intro: 'The latest finished picture from each tab, side by side. Every picture is scored the same way, against the same 50 numbers per cell, so the rows of the table can be compared. Hover a cell to find it in every picture.',
+};
+
 /**********************************************
  *      Every DOM lookup, in one place        *
  **********************************************/
@@ -59,6 +71,13 @@ const dom = {
   tabBar: document.querySelector('.tab-bar'),
   tabPanel: document.querySelector('.tab-panel'),
   intro: document.querySelector('.page-intro'),
+  layout: document.querySelector('.layout'),
+  compareView: document.querySelector('.compare-view'),
+  compareGrid: document.querySelector('.compare-grid'),
+  compareColorToggle: document.querySelector('.compare-color-toggle'),
+  compareLegendList: document.querySelector('.compare-legend-list'),
+  rampLegend: document.querySelector('.ramp-legend'),
+  metricsBody: document.querySelector('.metrics-body'),
   canvas: document.querySelector('.plot-canvas'),
   errorBanner: document.querySelector('.error-banner'),
   statusText: document.querySelector('.status-text'),
@@ -83,8 +102,12 @@ const dom = {
 let renderer = null;
 let meta = null;              // contents of data/meta.json, once it has loaded
 let cellColors = null;        // Float32Array(3N): r, g, b of every cell's cell type
-let active = null;            // the tab on screen
+let active = null;            // the algorithm tab on screen, or null while the Compare tab is
 const tabs = new Map();       // algorithm id -> that tab's state, in registry order
+const tabButtons = [];        // every button of the tab bar, left to right (the algorithms', then Compare's)
+let compare = null;           // the Compare view (src/compare.js)
+let compareButton = null;     // its button in the tab bar
+let comparing = false;        // is the Compare tab on screen?
 
 // Everything one tab remembers while another is on screen.
 function newTab(config) {
@@ -118,6 +141,12 @@ function newTab(config) {
     restartTimer: null,       // pending debounced restart
     startWhenShown: false,    // a run was asked for while the tab was hidden
     resumeWhenShown: false,   // leaving the tab paused its run
+    // For the Compare tab:
+    clockStart: null,         // when the current run last started or resumed computing (performance.now()), or null
+    elapsedMs: 0,             // time the current run has spent computing so far, pauses not counted
+    lastMetrics: null,        // the current run's 'metrics' message, once it has arrived
+    lastPreservation: null,   // the current run's 'preservation' message
+    result: null,             // the latest FINISHED run: see captureResult
   };
 }
 
@@ -132,6 +161,17 @@ async function init() {
   new ResizeObserver(resizeChart).observe(dom.chart);
 
   buildTabBar();
+  compare = createCompare({
+    view: dom.compareView,
+    grid: dom.compareGrid,
+    tableBody: dom.metricsBody,
+    colorToggle: dom.compareColorToggle,
+    cellLegend: dom.compareLegendList,
+    rampLegend: dom.rampLegend,
+    algorithms: ALGORITHMS.map(({ id, label }) => ({ id, label })),
+    onRun: (id) => { location.hash = id; },         // "Run" in a panel opens that algorithm's tab
+    onHover: showTooltip,
+  });
   dom.restartButton.addEventListener('click', () => restart(active));
   dom.pauseButton.addEventListener('click', () => {
     active.worker.postMessage({ type: active.phase === 'paused' ? 'resume' : 'pause' });
@@ -146,38 +186,25 @@ async function init() {
  *                   Tabs                     *
  **********************************************/
 
-// One button per registry entry. The markup follows the WAI-ARIA tabs
-// pattern: a tablist of tabs, exactly one of them aria-selected, all of them
-// controlling the one tab panel.
+// One button per registry entry, then the Compare tab's. The markup follows
+// the WAI-ARIA tabs pattern: a tablist of tabs, exactly one of them
+// aria-selected, all of them controlling the one tab panel.
 function buildTabBar() {
   for (const config of ALGORITHMS) {
     const tab = newTab(config);
-    const button = element('button', 'tab', config.label);
-    button.type = 'button';
-    button.id = `tab-${config.id}`;
-    button.setAttribute('role', 'tab');
-    button.setAttribute('aria-selected', 'false');
-    button.setAttribute('aria-controls', dom.tabPanel.id);
-    button.tabIndex = -1;                            // only the selected tab is a Tab-key stop
-    // Changing the hash is what switches tabs (see the hashchange listener in
-    // init), so a click, a link and the back button all take the same path.
-    // activate() is called as well for the one case that changes no hash: the
-    // first tab clicked while the URL has no hash yet still equals itself.
-    button.addEventListener('click', () => { location.hash = config.id; activate(tab); });
-    tab.button = button;
+    tab.button = tabButton(config, () => activate(tab));
     tabs.set(config.id, tab);
-    dom.tabBar.append(button);
   }
+  compareButton = tabButton(COMPARE, showCompare);
 
   // Arrow keys, Home and End move the focus along the tab bar. They do not
   // open the tab they land on (Enter or Space does, as on any button),
   // because opening a tab for the first time starts a download and a
   // computation: stepping past three tabs should not start three.
   dom.tabBar.addEventListener('keydown', (event) => {
-    const buttons = [...tabs.values()].map((tab) => tab.button);
-    const at = buttons.indexOf(document.activeElement);
+    const at = tabButtons.indexOf(document.activeElement);
     if (at < 0) return;
-    const last = buttons.length - 1;
+    const last = tabButtons.length - 1;
     const target = {
       ArrowRight: at === last ? 0 : at + 1,          // wraps around at the ends
       ArrowLeft: at === 0 ? last : at - 1,
@@ -186,19 +213,58 @@ function buildTabBar() {
     }[event.key];
     if (target === undefined) return;
     event.preventDefault();                          // Home and End would scroll the page
-    buttons[target].focus();
+    tabButtons[target].focus();
   });
 }
 
-// The tab the URL names, or the first tab when the hash is empty or unknown.
+// One button of the tab bar, for { id, label }. `open` shows its tab.
+function tabButton({ id, label }, open) {
+  const button = element('button', 'tab', label);
+  button.type = 'button';
+  button.id = `tab-${id}`;
+  button.setAttribute('role', 'tab');
+  button.setAttribute('aria-selected', 'false');
+  button.setAttribute('aria-controls', dom.tabPanel.id);
+  button.tabIndex = -1;                              // only the selected tab is a Tab-key stop
+  // Changing the hash is what switches tabs (see the hashchange listener in
+  // init), so a click, a link and the back button all take the same path.
+  // open() is called as well for the one case that changes no hash: the
+  // first tab clicked while the URL has no hash yet still equals itself.
+  button.addEventListener('click', () => { location.hash = id; open(); });
+  tabButtons.push(button);
+  dom.tabBar.append(button);
+  return button;
+}
+
+// Mark one button of the tab bar as the selected tab.
+function selectTabButton(selected) {
+  for (const button of tabButtons) {
+    button.setAttribute('aria-selected', String(button === selected));
+    button.tabIndex = button === selected ? 0 : -1;
+  }
+  dom.tabPanel.setAttribute('aria-labelledby', selected.id);
+}
+
+// The tab the URL names (an algorithm's state, or COMPARE), or the first tab
+// when the hash is empty or unknown.
 function tabFromHash() {
-  return tabs.get(location.hash.slice(1)) || tabs.values().next().value;
+  const id = location.hash.slice(1);
+  if (id === COMPARE.id) return COMPARE;
+  return tabs.get(id) || tabs.values().next().value;
 }
 
 // Put a tab on screen. The tab that was there is paused and remembered.
 function activate(tab) {
+  if (tab === COMPARE) { showCompare(); return; }
   if (tab === active) return;
-  if (active) leave(active);
+  if (comparing) {
+    comparing = false;                               // coming back from the Compare tab:
+    compare.hide();                                  // its view goes, the one-plot layout returns
+    dom.layout.classList.remove('is-hidden');
+    showTooltip(null);
+  } else if (active) {
+    leave(active);
+  }
   active = tab;
 
   const firstTime = !tab.opened;
@@ -235,6 +301,55 @@ function comeBack(tab) {
     tab.resumeWhenShown = false;
     tab.worker.postMessage({ type: 'resume' });
   }
+}
+
+// Put the Compare tab on screen. The algorithm tab that was there is left
+// exactly as when switching to another algorithm: paused and remembered.
+function showCompare() {
+  if (comparing) return;
+  if (active) { leave(active); active = null; }
+  comparing = true;
+  selectTabButton(compareButton);
+  dom.intro.textContent = COMPARE.intro;
+  dom.errorBanner.classList.add('is-hidden');        // a tab's error belongs to that tab; its panel here says so
+  dom.layout.classList.add('is-hidden');
+  showTooltip(null);
+  refreshCompare();
+}
+
+// Hand the Compare view what every tab has to show right now.
+function refreshCompare() {
+  compare.show({
+    cellColors,
+    entries: [...tabs.values()].map((tab) => {
+      const { label } = tab.config;
+      // What a panel without a finished picture says, and what its button offers.
+      let message = 'Not run yet.';
+      let action = `Run ${label}`;
+      if (tab.error) {
+        message = `Stopped by an error: ${tab.error}`;
+        action = `Open ${label}`;
+      } else if (tab.opened) {
+        message = 'Its run is paused part-way. Open the tab to let it finish.';
+        action = `Open ${label}`;
+      }
+      return { result: tab.result, message, action };
+    }),
+  });
+}
+
+// A run has reported 'done': keep everything the Compare tab shows about it.
+// The arrays are the run's own (a later run makes new ones), so nothing is copied.
+function captureResult(tab) {
+  tab.result = {
+    positions: tab.positions,                        // the last frame: Float32Array(2N)
+    styles: tab.styles,                              // per-cell styles, or null
+    trustworthiness: tab.lastMetrics ? tab.lastMetrics.trustworthiness : null,
+    k: tab.lastMetrics ? tab.lastMetrics.k : null,
+    preservation: tab.lastPreservation,              // { values, mean, k }, or null
+    runtimeMs: tab.elapsedMs,                        // time spent computing, pauses not counted
+  };
+  if (comparing) refreshCompare();                   // a run that ended just after its tab was left
 }
 
 // First time a tab is opened: download what it needs (and only that), start
@@ -317,6 +432,10 @@ function start(tab) {
   // Until the worker reports its first phase the run counts as running, so
   // that leaving the tab in that moment still pauses it.
   tab.phase = 'starting';
+  tab.elapsedMs = 0;                  // the runtime clock of this run starts now
+  tab.clockStart = performance.now();
+  tab.lastMetrics = null;
+  tab.lastPreservation = null;
   tab.note = null;                    // notes are about one run
   tab.error = null;
   showStatus(tab);
@@ -376,7 +495,12 @@ function onWorkerMessage(tab, message) {
       }
       break;
     case 'metrics':
+      tab.lastMetrics = message;
       setReadouts(tab, 'metrics', message);
+      break;
+    case 'preservation':
+      // Per-cell neighbor preservation (src/metrics.js): kept for the Compare tab.
+      tab.lastPreservation = { values: message.values, mean: message.mean, k: message.k };
       break;
     case 'error':
       fail(tab, new Error(message.message));
@@ -622,12 +746,7 @@ function resizeChart() {
 
 // Fill every panel from one tab: its registry entry and its remembered state.
 function show(tab) {
-  for (const other of tabs.values()) {
-    const selected = other === tab;
-    other.button.setAttribute('aria-selected', String(selected));
-    other.button.tabIndex = selected ? 0 : -1;
-  }
-  dom.tabPanel.setAttribute('aria-labelledby', tab.button.id);
+  selectTabButton(tab.button);
   dom.intro.textContent = tab.config.intro;
   dom.canvas.setAttribute('aria-label', `Animated ${tab.config.label} plot of the cells, colored by cell type`);
 
@@ -653,7 +772,19 @@ function show(tab) {
 function setPhase(tab, next) {
   tab.phase = next;
   tab.statusText = tab.config.phases[next] || SHARED_PHASES[next] || next;
+  // The runtime clock runs while the worker computes and stops while it is
+  // paused (by the user, or because its tab is hidden), so the Compare tab's
+  // "runtime" is time spent computing, however often the run was interrupted.
+  if (next === 'paused' || next === 'stopped' || next === 'done') stopClock(tab);
+  else if (tab.clockStart === null) tab.clockStart = performance.now();   // computing again after a pause
+  if (next === 'done') captureResult(tab);
   if (tab === active) showStatus(tab);
+}
+
+function stopClock(tab) {
+  if (tab.clockStart === null) return;
+  tab.elapsedMs += performance.now() - tab.clockStart;
+  tab.clockStart = null;
 }
 
 // The status line, the worker's note and the two buttons, from the tab's phase.
@@ -669,6 +800,7 @@ function showStatus(tab) {
 // A tab's run cannot go on. Remember why; the banner shows it while that tab
 // is on screen.
 function fail(tab, error) {
+  stopClock(tab);
   tab.phase = 'error';
   tab.error = error.message;
   tab.statusText = 'Stopped by an error';
@@ -696,13 +828,17 @@ function pointColors({ n, labels, colors }) {
   return rgb;
 }
 
+// The cell types and their colors, in the legend of the one-plot layout and
+// in the Compare tab's.
 function buildLegend({ labelNames, colors }) {
-  dom.legendList.replaceChildren(...labelNames.map((name, code) => {
-    const item = element('li', 'legend-item');
-    item.style.setProperty('--swatch-color', colors[code]);    // data, not design (see the top of this file)
-    item.append(element('span', 'legend-swatch'), element('span', 'legend-name', name));
-    return item;
-  }));
+  for (const list of [dom.legendList, dom.compareLegendList]) {
+    list.replaceChildren(...labelNames.map((name, code) => {
+      const item = element('li', 'legend-item');
+      item.style.setProperty('--swatch-color', colors[code]);    // data, not design (see the top of this file)
+      item.append(element('span', 'legend-swatch'), element('span', 'legend-name', name));
+      return item;
+    }));
+  }
 }
 
 // The legend's line for cells drawn as rings: shown while the tab on screen
@@ -713,14 +849,16 @@ function showLegendRing(tab) {
   dom.legendRingText.textContent = hasRings ? tab.config.ringLabel : '';
 }
 
-// Called by the renderer at most once per frame: the point under the mouse
-// (or null) and where the mouse is.
-function showTooltip(index, clientX, clientY) {
+// Called by a renderer at most once per frame: the point under the mouse (or
+// null) and where the mouse is. `detail` is an optional second fact about the
+// cell (the Compare tab adds one).
+function showTooltip(index, clientX, clientY, detail = '') {
   if (index === null || !meta) {
     dom.tooltip.classList.add('is-hidden');
     return;
   }
-  dom.tooltip.textContent = meta.labelNames[meta.labels[index]];
+  const cellType = meta.labelNames[meta.labels[index]];
+  dom.tooltip.textContent = detail ? `${cellType}: ${detail}` : cellType;
   dom.tooltip.style.setProperty('--tooltip-x', `${clientX}px`);
   dom.tooltip.style.setProperty('--tooltip-y', `${clientY}px`);
   dom.tooltip.classList.toggle('is-flipped', clientX > window.innerWidth / 2);   // keep it inside the window
