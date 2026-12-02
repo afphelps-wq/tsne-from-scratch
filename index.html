@@ -12,6 +12,8 @@
       <h1 class="page-title">t-SNE from scratch</h1>
       <!-- One tab per algorithm, built by main.js from src/algorithms.js. -->
       <nav class="tab-bar" role="tablist" aria-label="Algorithm"></nav>
+      <!-- Why a tab cannot be opened with the current dataset. Empty and hidden when every tab can. -->
+      <p class="tab-note is-hidden" id="tab-note"></p>
     </header>
 
     <!-- Everything in here belongs to the selected tab. main.js fills it from
@@ -50,8 +52,9 @@
         </section>
 
         <section class="legend-panel">
-          <h2 class="panel-title">Cell types</h2>
-          <ul class="legend-list"><!-- built by main.js from data/meta.json --></ul>
+          <!-- The name of the label column the cells are colored by; main.js sets it from the dataset. -->
+          <h2 class="panel-title legend-title">Cell types</h2>
+          <ul class="legend-list"><!-- built by main.js from the dataset's active label column --></ul>
           <!-- What a ring means, shown only while some cells are drawn as rings. -->
           <p class="legend-ring is-hidden"><span class="legend-swatch legend-swatch-ring"></span><span class="legend-ring-text"></span></p>
         </section>
@@ -64,7 +67,7 @@
           <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its 10 nearest neighbors in the data are still among its 10 nearest in that picture.</p>
         </div>
 
-        <ul class="legend-list compare-legend-list" aria-label="Cell types"><!-- built by main.js from data/meta.json --></ul>
+        <ul class="legend-list compare-legend-list" aria-label="Cell types"><!-- built by main.js from the dataset's active label column --></ul>
         <!-- The color scale of the toggle above: a bar from "none kept" to "all kept". -->
         <p class="ramp-legend is-hidden"><span>0 of 10 neighbors kept</span><span class="ramp-legend-bar"></span><span>all 10 kept</span></p>
 

@@ -57,7 +57,7 @@ const BLANK = '–';      // a table cell with nothing to show yet
 //                       preservation: { values: Float32Array(N), mean, k } | null,
 //                       runtimeMs }
 //           message = what to say in the panel while there is no result
-//           action  = the text of its button
+//           action  = the text of its button, or '' for no button
 //         cellColors = Float32Array(3N): each cell's cell-type color.
 // Cost:   show() re-uploads every panel's positions and colors: O(panels x N).
 export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, rampLegend, algorithms, onRun, onHover }) {
@@ -141,6 +141,7 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
       panel.empty.classList.toggle('is-hidden', Boolean(result));
       panel.message.textContent = result ? '' : message;
       panel.button.textContent = result ? '' : action;
+      panel.button.classList.toggle('is-hidden', !action);   // an algorithm the dataset cannot run: nothing to press
 
       const row = rows[at];
       row.trust.textContent = result && result.trustworthiness !== null ? result.trustworthiness.toFixed(3) : BLANK;

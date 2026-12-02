@@ -147,6 +147,23 @@ body {
   border-bottom-color: var(--color-accent);
 }
 
+/* A tab the current dataset cannot run (ZIFA without raw counts). It stays in
+   the bar and can still be focused, so that its reason, the line below the
+   bar, can be reached and read out; it just cannot be opened. */
+.tab[aria-disabled="true"],
+.tab[aria-disabled="true"]:hover {
+  color: var(--color-muted);
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+/* Why a tab is disabled, in a sentence, under the tab bar. */
+.tab-note {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
 
 /* ==========================================================================
    Layout: one grid with named areas. To rearrange the panels, edit
