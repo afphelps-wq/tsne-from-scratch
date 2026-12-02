@@ -1,73 +1,171 @@
-// The elephant: walks back and forth along the bottom of the screen, stops
-// now and then, and shows what the main process tells it to say.
+// The elephant's body: where it is, which pose it is in, and the bubble.
+//
+// Poses (index.html): walk, stand, sit, trumpet, peek, sleep.
+// Modes, which choose the pose:
+//   walk      strolls back and forth, now and then stops to stand or sit (rest)
+//   toEdge    after a minute with nothing happening, walks to a screen edge...
+//   peek      ...and peeks round it, dozing, for a while
+//   sleep     after five quiet minutes, curls up until something happens
+//   leaving   told to go away: walks off the screen, then the window hides
+//   entering  called back from the menu bar: walks in from the left
+// Whenever the bubble is open or the mouse is on it, it stands and listens
+// (sits while thinking, trumpets for a moment on a happy answer).
 
 const elephant = document.querySelector('.elephant');
 const bubble = document.querySelector('.bubble');
 const bubbleText = bubble.querySelector('.bubble-text');
 const bubbleActions = bubble.querySelector('.bubble-actions');
-const WIDTH = 120;
+const chatForm = bubble.querySelector('.chat');
+const chatInput = bubble.querySelector('.chat-input');
 
-let speed = 38;              // px per second (config.walkSpeed)
+const WIDTH = 140;
+const PEEK_INSET = 40;                 // the peek drawing's wall is 40 px into the box
+const PEEK_AFTER_MS = 60 * 1000;       // quiet for this long: it may wander off to peek
+const SLEEP_AFTER_MS = 5 * 60 * 1000;  // quiet for this long: it curls up
+
+let speed = 38;
 let x = 80;
-let dir = 1;                 // 1 = right, -1 = left
-let restUntil = 0;           // standing still until this time (ms)
+let dir = 1;                           // 1 = facing right, -1 = left
+let mode = 'walk';
+let restPose = 'stand';
+let until = 0;                         // when the current rest or peek ends
+let edge = -1;                         // which edge a peek is at: -1 left, 1 right
+let lastActivity = performance.now();
+let trumpetUntil = 0;
+let thinking = false;
 let hovering = false;
 let bubbleOpen = false;
+let chatOpen = false;
 let hideTimer = null;
 let last = performance.now();
 
+const HELLOS = ['hm?', 'oh. hi.', 'sup', 'yeah?', 'you rang?', 'i\'m listening (sort of)'];
+
 window.pet.onConfig((config) => { if (config.walkSpeed > 0) speed = config.walkSpeed; });
+
+function wake() {
+  lastActivity = performance.now();
+  if (mode === 'sleep' || mode === 'peek' || mode === 'toEdge') {
+    mode = 'walk';
+    x = clamp(x);
+  }
+}
+
+function clamp(value) {
+  return Math.max(0, Math.min(window.innerWidth - WIDTH, value));
+}
 
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  const walking = !hovering && !bubbleOpen && now >= restUntil;
-  if (walking) {
-    x += dir * speed * dt;
-    const max = window.innerWidth - WIDTH;
-    if (x <= 0) { x = 0; dir = 1; }
-    if (x >= max) { x = max; dir = -1; }
-    if (Math.random() < dt / 9) restUntil = now + 1500 + Math.random() * 4000;   // a rest about every 9 s
-    if (Math.random() < dt / 25) dir = -dir;                                   // and a change of mind now and then
+  const W = window.innerWidth;
+  let pose = 'walk';
+
+  if (mode === 'gone') {
+    requestAnimationFrame(frame);
+    return;
   }
-  elephant.classList.toggle('walking', walking);
-  elephant.classList.toggle('facing-left', dir < 0);
+
+  if (mode === 'leaving') {
+    x += dir * speed * 3 * dt;
+    if (x < -WIDTH - 10 || x > W + 10) {
+      mode = 'gone';
+      elephant.classList.add('gone');
+      window.pet.left();
+    }
+  } else if (mode === 'entering') {
+    x += speed * 2 * dt;
+    if (x >= 120) mode = 'walk';
+  } else if (hovering || bubbleOpen) {
+    pose = now < trumpetUntil ? 'trumpet' : thinking ? 'sit' : 'stand';
+    if (mode !== 'peek') x = clamp(x);
+    if (mode === 'peek') pose = 'stand', mode = 'walk', x = clamp(x);
+  } else {
+    const quiet = now - lastActivity;
+    if (quiet > SLEEP_AFTER_MS && (mode === 'walk' || mode === 'rest')) mode = 'sleep';
+
+    if (mode === 'sleep') {
+      pose = 'sleep';
+    } else if (mode === 'peek') {
+      pose = 'peek';
+      if (now > until) { mode = 'walk'; x = clamp(x); dir = -edge; }
+    } else if (mode === 'toEdge') {
+      dir = edge;
+      x += dir * speed * dt;
+      const target = edge < 0 ? 0 : W - WIDTH;
+      if ((edge < 0 && x <= target) || (edge > 0 && x >= target)) {
+        mode = 'peek';
+        until = now + 15000 + Math.random() * 25000;
+        dir = edge < 0 ? 1 : -1;                         // peeking out of the edge, towards the screen
+        x = edge < 0 ? -PEEK_INSET : W - (WIDTH - PEEK_INSET);
+        pose = 'peek';
+      }
+    } else if (mode === 'rest') {
+      pose = restPose;
+      if (now > until) mode = 'walk';
+    } else {
+      x += dir * speed * dt;
+      if (x <= 0) { x = 0; dir = 1; }
+      if (x >= W - WIDTH) { x = W - WIDTH; dir = -1; }
+      if (Math.random() < dt / 9) {                      // a rest about every 9 s
+        mode = 'rest';
+        restPose = Math.random() < 0.5 ? 'sit' : 'stand';
+        until = now + 2000 + Math.random() * 5000;
+      } else if (quiet > PEEK_AFTER_MS && Math.random() < dt / 30) {
+        mode = 'toEdge';
+        edge = x < W / 2 ? -1 : 1;
+      } else if (Math.random() < dt / 25) {
+        dir = -dir;
+      }
+    }
+  }
+
+  elephant.className = `elephant pose-${pose}${dir < 0 ? ' facing-left' : ''}${elephant.classList.contains('talking') ? ' talking' : ''}${elephant.classList.contains('hop') ? ' hop' : ''}`;
   elephant.style.transform = `translateX(${x}px)`;
   if (bubbleOpen) placeBubble();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// The bubble sits above the elephant, kept inside the window, with its
-// tail pointing at the elephant's head.
+// Above the elephant, inside the window, tail pointing at its head.
 function placeBubble() {
   const w = bubble.offsetWidth;
-  const head = x + (dir > 0 ? 92 : 28);
+  const head = x + (dir > 0 ? 112 : 28);
   const left = Math.max(8, Math.min(window.innerWidth - w - 8, head - 40));
   bubble.style.left = `${left}px`;
   bubble.style.setProperty('--tail', `${Math.max(14, Math.min(w - 28, head - left - 7))}px`);
 }
 
-function showBubble({ text, mood = 'happy', actions = [], thinking = false }) {
+function showBubble({ text, mood = 'happy', actions = [], isThinking = false }) {
+  wake();
+  thinking = isThinking;
   bubbleText.textContent = text;
-  bubbleText.classList.toggle('thinking', thinking);
-  bubble.className = `bubble mood-${mood}`;
-  bubbleActions.replaceChildren(...actions.map((action) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = action.label;
-    button.addEventListener('click', () => { window.pet.action(action); hideBubble(); });
-    return button;
-  }));
+  bubbleText.classList.toggle('thinking', isThinking);
+  bubble.className = `bubble mood-${mood}${chatOpen ? ' chatting' : ''}`;
+  bubbleActions.replaceChildren(...actions.map(actionButton));
+  chatForm.classList.toggle('is-hidden', !chatOpen);
   bubbleOpen = true;
   placeBubble();
-  if (!thinking) {
+  if (!isThinking) {
+    if (mood === 'happy') trumpetUntil = performance.now() + 1600;
     elephant.classList.remove('talking');
-    void elephant.offsetWidth;                         // restart the trunk animation
+    void elephant.offsetWidth;                           // restart the trunk wiggle
     elephant.classList.add('talking');
   }
   clearTimeout(hideTimer);
-  if (!thinking) hideTimer = setTimeout(hideUnlessHovered, actions.length ? 30000 : 15000);
+  if (!isThinking && !chatOpen) hideTimer = setTimeout(hideUnlessHovered, actions.length ? 30000 : 15000);
+}
+
+function actionButton(action) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = action.label;
+  button.addEventListener('click', () => {
+    if (action.kind === 'hint') { askHint(); return; }
+    window.pet.action(action);
+    hideBubble();
+  });
+  return button;
 }
 
 function hideUnlessHovered() {
@@ -78,22 +176,78 @@ function hideUnlessHovered() {
 function hideBubble() {
   bubble.classList.add('is-hidden');
   bubbleOpen = false;
+  thinking = false;
   clearTimeout(hideTimer);
+  if (chatOpen) {
+    chatOpen = false;
+    window.pet.focus(false);
+  }
 }
 
-window.pet.onSay((message) => showBubble(message));
-window.pet.onThinking(() => showBubble({ text: '· · ·', thinking: true }));
+// ---- Chat ----
+
+function openChat() {
+  chatOpen = true;
+  window.pet.focus(true);
+  if (!bubbleOpen || thinking) {
+    showBubble({ text: HELLOS[Math.floor(Math.random() * HELLOS.length)], mood: 'curious', actions: [{ label: 'hint', kind: 'hint' }] });
+  } else {
+    bubble.classList.add('chatting');
+    chatForm.classList.remove('is-hidden');
+    clearTimeout(hideTimer);
+    placeBubble();
+  }
+  setTimeout(() => chatInput.focus(), 50);
+}
+
+function askHint() {
+  window.pet.hint();
+}
+
+chatForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = chatInput.value.trim();
+  chatInput.value = '';
+  if (!text || /^hint\??$/i.test(text)) askHint();
+  else window.pet.chat(text);
+});
+
+chatInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') hideBubble();
+});
+
+// ---- From the main process ----
+
+window.pet.onSay((message) => showBubble({ ...message, actions: chatOpen ? [...message.actions, { label: 'hint', kind: 'hint' }] : message.actions }));
+window.pet.onThinking(() => showBubble({ text: '· · ·', isThinking: true, mood: 'curious' }));
+
+window.pet.onLeave(() => {
+  hideBubble();
+  mode = 'leaving';
+  dir = x + WIDTH / 2 < window.innerWidth / 2 ? -1 : 1;  // out by the nearer side
+});
+
+window.pet.onReturn(() => {
+  elephant.classList.remove('gone');
+  x = -WIDTH;
+  dir = 1;
+  mode = 'entering';
+  lastActivity = performance.now();
+});
+
 bubble.querySelector('.bubble-close').addEventListener('click', hideBubble);
 
 // The window lets clicks through except over the elephant and the bubble.
 for (const el of [elephant, bubble]) {
-  el.addEventListener('mouseenter', () => { hovering = true; window.pet.hover(true); });
+  el.addEventListener('mouseenter', () => { hovering = true; wake(); window.pet.hover(true); });
   el.addEventListener('mouseleave', () => { hovering = false; window.pet.hover(false); });
 }
 
 elephant.addEventListener('click', () => {
+  if (mode === 'leaving' || mode === 'gone') return;
+  wake();
   elephant.classList.remove('hop');
   void elephant.offsetWidth;
   elephant.classList.add('hop');
-  window.pet.clicked();
+  openChat();
 });

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
-  <title>Elephant Pet</title>
+  <title>Ellie</title>
   <link rel="stylesheet" href="pet.css">
 </head>
 <body>
@@ -11,24 +11,109 @@
     <button class="bubble-close" type="button" aria-label="Close">×</button>
     <p class="bubble-text"></p>
     <div class="bubble-actions"></div>
+    <form class="chat is-hidden" autocomplete="off">
+      <input class="chat-input" type="text" maxlength="500" placeholder="type here (enter = hint)" aria-label="Talk to the elephant">
+      <button class="chat-send" type="submit">send</button>
+    </form>
   </div>
 
-  <div class="elephant" title="Click me for a hint">
-    <!-- An original drawing: a round gray elephant seen from the side, facing right. -->
-    <svg viewBox="0 0 120 96" width="120" height="96" aria-hidden="true">
-      <g class="tail"><path d="M14 44 q-8 4 -9 14" fill="none" stroke="#7d8792" stroke-width="3" stroke-linecap="round"/><circle cx="5" cy="59" r="2.6" fill="#5f6873"/></g>
-      <g class="leg leg-back-far"><rect x="22" y="58" width="13" height="28" rx="6" fill="#838d98"/></g>
-      <g class="leg leg-front-far"><rect x="62" y="58" width="13" height="28" rx="6" fill="#838d98"/></g>
-      <ellipse class="body" cx="48" cy="48" rx="38" ry="27" fill="#9aa4af"/>
-      <g class="leg leg-back-near"><rect x="30" y="60" width="14" height="28" rx="6.5" fill="#9aa4af"/><rect x="30" y="83" width="14" height="5" rx="2.5" fill="#e9e4dc"/></g>
-      <g class="leg leg-front-near"><rect x="70" y="60" width="14" height="28" rx="6.5" fill="#9aa4af"/><rect x="70" y="83" width="14" height="5" rx="2.5" fill="#e9e4dc"/></g>
-      <g class="head">
-        <circle cx="88" cy="36" r="21" fill="#a3adb7"/>
-        <g class="trunk"><path d="M104 42 q10 8 8 22 q-1 7 -6 8" fill="none" stroke="#a3adb7" stroke-width="9" stroke-linecap="round"/></g>
-        <path d="M100 48 q6 4 9 2" fill="none" stroke="#f4efe6" stroke-width="3" stroke-linecap="round"/>
-        <g class="ear"><ellipse cx="78" cy="38" rx="13" ry="17" fill="#8e98a3"/><ellipse cx="79" cy="39" rx="8.5" ry="12" fill="#e7b7bf"/></g>
-        <g class="eye"><circle cx="96" cy="31" r="2.8" fill="#26292d"/><circle cx="97" cy="30" r="0.9" fill="#fff"/></g>
-        <ellipse class="cheek" cx="99" cy="40" rx="3.5" ry="2" fill="#e7b7bf" opacity="0.7"/>
+  <!-- Six poses, original drawings in one style: soft gray fill, dark round
+       outline. pet.js shows one at a time by the class pose-<name>.
+       All side views face right; pet.js mirrors the whole thing to face left.
+       The box is 140 x 120 and the ground is at y = 114. -->
+  <div class="elephant pose-walk" title="click me to talk">
+    <svg viewBox="0 0 140 120" width="140" height="120" aria-hidden="true">
+      <defs>
+        <clipPath id="peek-clip"><rect x="40" y="0" width="100" height="120"/></clipPath>
+      </defs>
+
+      <!-- WALK and STAND share one side-view body; only the legs, trunk and face differ. -->
+      <g class="pose walk stand">
+        <g class="tail"><path d="M26 62 q-10 8 -11 24" class="line"/><path d="M15 86 l-3 7 l5 -2 l2 6 l2 -7 z" class="dark"/></g>
+        <g class="leg far back"><path d="M34 72 v32 q0 8 8 8 h4 q7 0 7 -8 v-30 z" class="shade"/></g>
+        <g class="leg far front"><path d="M80 74 v30 q0 8 8 8 h4 q7 0 7 -8 v-30 z" class="shade"/></g>
+        <path d="M24 64 q0 -34 44 -36 q30 -1 40 20 q6 14 2 30 q-6 18 -44 18 q-42 0 -42 -32 z" class="skin"/>
+        <path d="M34 86 q20 10 52 4" class="crease"/>
+        <g class="leg near back"><path d="M42 76 v30 q0 7 8 7 h6 q8 0 8 -7 v-30 z" class="skin"/><path d="M45 110 q3 -3 6 0 M53 110 q3 -3 6 0" class="toe"/></g>
+        <g class="leg near front"><path d="M88 76 v30 q0 7 8 7 h6 q8 0 8 -7 v-30 z" class="skin"/><path d="M91 110 q3 -3 6 0 M99 110 q3 -3 6 0" class="toe"/></g>
+        <g class="head">
+          <path d="M88 44 q4 -22 24 -22 q20 0 22 20 q1 12 -6 20 q-8 8 -22 6 q-20 -4 -18 -24 z" class="skin"/>
+          <g class="ear"><path d="M98 30 q-26 -6 -30 16 q-2 18 14 24 q12 4 18 -6 q4 -18 -2 -34 z" class="skin"/><path d="M95 36 q-16 -2 -18 12 q-1 11 9 15 q7 2 10 -4 q2 -12 -1 -23 z" class="shade"/></g>
+          <path d="M108 60 q6 4 14 2" class="tusk"/><path d="M108 60 q6 4 14 2" class="tusk-in"/>
+          <g class="trunk walk-trunk"><path d="M124 50 q10 6 10 22 q0 12 -8 16 q-5 2 -6 -3 q6 -4 5 -13 q-1 -10 -9 -14" class="skin"/></g>
+          <g class="trunk stand-trunk"><path d="M124 50 q12 6 10 20 q-2 8 -9 8 q-6 -1 -5 -6 q5 1 6 -3 q1 -8 -10 -12" class="skin"/></g>
+          <path d="M111 39 q4 -4 8 0" class="eye-closed"/>
+          <path d="M118 56 q-4 4 -9 1" class="line"/>
+          <ellipse cx="121" cy="47" rx="3" ry="1.6" class="blush"/>
+        </g>
+      </g>
+
+      <!-- TRUMPET: trunk up, mouth open, a front foot lifted. -->
+      <g class="pose trumpet">
+        <g class="tail"><path d="M30 66 q-12 6 -13 22" class="line"/><path d="M17 88 l-3 7 l5 -2 l2 6 l2 -7 z" class="dark"/></g>
+        <path d="M38 76 v28 q0 8 8 8 h4 q7 0 7 -8 v-28 z" class="shade"/>
+        <path d="M80 70 l10 24 q3 7 -3 10 l-4 2 q-6 2 -9 -5 l-8 -22 z" class="shade"/>
+        <path d="M26 70 q2 -32 46 -38 q30 -3 38 16 q6 16 0 30 q-8 16 -42 18 q-40 2 -42 -26 z" class="skin"/>
+        <path d="M46 78 v28 q0 7 8 7 h6 q8 0 8 -7 v-28 z" class="skin"/><path d="M49 110 q3 -3 6 0 M57 110 q3 -3 6 0" class="toe"/>
+        <path d="M90 74 q16 4 22 16 q3 6 -3 9 l-5 2 q-5 2 -8 -4 q-4 -8 -14 -12 z" class="skin"/>
+        <g class="head">
+          <path d="M92 40 q2 -20 22 -22 q20 -1 22 18 q2 14 -8 22 q-8 6 -20 4 q-18 -4 -16 -22 z" class="skin"/>
+          <path d="M100 28 q-24 -4 -28 16 q-2 16 12 22 q12 4 17 -6 q3 -16 -1 -32 z" class="skin"/><path d="M97 34 q-14 -1 -16 11 q-1 10 8 13 q6 2 9 -3 q2 -11 0 -21 z" class="shade"/>
+          <g class="trunk up-trunk"><path d="M120 22 q4 -14 2 -24 l6 -1 q3 12 -2 27 z" class="skin"/></g>
+          <path d="M116 46 q8 10 16 2 q-4 -8 -16 -2 z" class="mouth"/>
+          <path d="M112 50 q6 4 12 0" class="tusk"/><path d="M112 50 q6 4 12 0" class="tusk-in"/>
+          <path d="M113 33 q4 -4 8 0" class="eye-closed"/>
+          <ellipse cx="124" cy="40" rx="3" ry="1.6" class="blush"/>
+        </g>
+        <g class="toot"><path d="M132 4 q4 3 0 7 M137 1 q6 6 0 13" class="line"/></g>
+      </g>
+
+      <!-- SIT: facing the viewer, feet out, ears wide. -->
+      <g class="pose sit">
+        <path d="M70 52 q-34 0 -34 34 q0 24 34 24 q34 0 34 -24 q0 -34 -34 -34 z" class="skin"/>
+        <g class="ear left"><path d="M56 30 q-30 -10 -34 14 q-2 22 18 26 q14 2 18 -12 z" class="skin"/><path d="M52 36 q-20 -6 -22 10 q-1 14 12 17 q9 1 12 -8 z" class="shade"/></g>
+        <g class="ear right"><path d="M84 30 q30 -10 34 14 q2 22 -18 26 q-14 2 -18 -12 z" class="skin"/><path d="M88 36 q20 -6 22 10 q1 14 -12 17 q-9 1 -12 -8 z" class="shade"/></g>
+        <path d="M50 76 v26 q0 6 7 6 q7 0 7 -6 v-26 z" class="skin"/>
+        <path d="M76 76 v26 q0 6 7 6 q7 0 7 -6 v-26 z" class="skin"/>
+        <path d="M36 98 q-12 2 -12 10 q0 6 12 6 h14 q4 -12 -14 -16 z" class="skin"/><path d="M28 106 q2 -3 4 0 M33 108 q2 -3 4 0" class="toe"/>
+        <path d="M104 98 q12 2 12 10 q0 6 -12 6 h-14 q-4 -12 14 -16 z" class="skin"/><path d="M108 108 q2 -3 4 0 M103 106 q2 -3 4 0" class="toe"/>
+        <path d="M70 16 q-20 0 -20 22 q0 16 12 20 h16 q12 -4 12 -20 q0 -22 -20 -22 z" class="skin"/>
+        <g class="trunk sit-trunk"><path d="M64 52 q-2 18 2 30 q2 6 8 4 q4 -2 2 -6 q-4 0 -4 -4 q-2 -12 0 -24 z" class="skin"/></g>
+        <path d="M60 56 q-4 6 -2 12 M80 56 q4 6 2 12" class="tusk"/><path d="M60 56 q-4 6 -2 12 M80 56 q4 6 2 12" class="tusk-in"/>
+        <circle cx="62" cy="36" r="2.6" class="dark"/><circle cx="78" cy="36" r="2.6" class="dark"/>
+        <circle cx="63" cy="35" r="0.9" class="shine"/><circle cx="79" cy="35" r="0.9" class="shine"/>
+        <ellipse cx="57" cy="44" rx="3" ry="1.6" class="blush"/><ellipse cx="83" cy="44" rx="3" ry="1.6" class="blush"/>
+      </g>
+
+      <!-- PEEK: half a face round the edge of the screen, dozing. -->
+      <g class="pose peek">
+        <g clip-path="url(#peek-clip)">
+          <path d="M40 20 q24 -2 30 18 q4 16 -6 26 q-10 8 -24 6 z" class="skin"/>
+          <path d="M40 34 q8 2 8 12 q0 8 -8 10" class="line"/>
+          <path d="M56 58 q8 8 6 22 q-2 10 -10 12 q-6 0 -6 -5 q4 0 6 -4 q3 -10 -4 -18" class="skin trunk"/>
+          <path d="M54 60 q6 3 12 1" class="tusk"/><path d="M54 60 q6 3 12 1" class="tusk-in"/>
+          <path d="M57 38 q4 3 8 0" class="eye-closed"/>
+          <ellipse cx="63" cy="46" rx="3" ry="1.6" class="blush"/>
+          <path d="M40 84 q14 -2 16 8 q1 8 -6 10 h-10 z" class="skin"/><path d="M45 100 q2 -3 4 0 M50 99 q2 -3 4 0" class="toe"/>
+        </g>
+        <path d="M40 0 v118" class="wall"/>
+        <g class="zzz"><text x="50" y="16">z</text><text x="62" y="8">z</text></g>
+      </g>
+
+      <!-- SLEEP: curled up on the ground. -->
+      <g class="pose sleep">
+        <path d="M12 114 h120" class="line"/>
+        <g class="breathe">
+          <g class="tail"><path d="M24 96 q-10 2 -12 12" class="line"/><path d="M12 108 l-4 4 l5 0 l0 5 l3 -6 z" class="dark"/></g>
+          <path d="M22 100 q0 -34 40 -38 q34 -2 42 22 q4 16 -2 24 q-4 6 -40 6 q-40 0 -40 -14 z" class="skin"/>
+          <path d="M30 110 q2 -12 16 -12 q10 0 12 10" class="line"/>
+          <path d="M84 72 q4 -18 24 -18 q20 0 22 20 q2 16 -10 26 q-10 8 -24 6 q-14 -4 -12 -34 z" class="skin"/>
+          <path d="M94 62 q-24 -4 -26 16 q-2 16 12 22 q12 4 16 -6 q4 -16 -2 -32 z" class="skin"/><path d="M91 68 q-14 -1 -15 11 q-1 10 8 13 q6 2 9 -3 q2 -11 -2 -21 z" class="shade"/>
+          <path d="M122 92 q8 10 0 18 q-8 6 -26 4 q-8 -2 -6 -6 q14 2 22 -2 q4 -6 -2 -12" class="skin"/>
+          <path d="M108 82 q4 -3 8 0" class="eye-closed"/>
+          <ellipse cx="118" cy="88" rx="3" ry="1.6" class="blush"/>
+        </g>
+        <g class="zzz"><text x="112" y="44">z</text><text x="124" y="34">z</text><text x="134" y="24">z</text></g>
       </g>
     </svg>
   </div>

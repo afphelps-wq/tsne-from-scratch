@@ -1,6 +1,6 @@
 // Chrome's active tab, through AppleScript (macOS only).
 //
-// The first call makes macOS ask once: "Elephant Pet wants access to control
+// The first call makes macOS ask once: "Ellie wants access to control
 // Google Chrome". Saying no leaves the pet working, minus the browser part;
 // System Settings > Privacy & Security > Automation turns it back on.
 //

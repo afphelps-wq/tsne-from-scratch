@@ -1,4 +1,4 @@
-// The link to Elephant Pet (pet/ in this repository), a desktop companion
+// The link to Ellie, the elephant pet (pet/ in this repository), a desktop companion
 // that gives hints about what the page is showing.
 //
 // When the page opens it tries ws://127.0.0.1:47213. If the pet is running,

@@ -8,46 +8,87 @@ html, body {
   -webkit-user-select: none;
 }
 
+/* ---- The drawing: one palette, one outline ---- */
 .elephant {
   position: absolute;
-  bottom: 4px;
+  bottom: 2px;
   left: 0;
-  width: 120px;
-  height: 96px;
+  width: 140px;
+  height: 120px;
   cursor: pointer;
   will-change: transform;
 }
-.elephant svg { display: block; transition: transform 0.15s; transform-origin: 60px 96px; }
+.elephant svg { display: block; overflow: visible; transform-origin: 70px 120px; }
 .elephant.facing-left svg { transform: scaleX(-1); }
+.elephant.facing-left svg text { transform-box: fill-box; transform-origin: center; transform: scaleX(-1); }
 
-/* Walking: the near and far legs swing in opposite phase. */
-.elephant .leg { transform-box: fill-box; transform-origin: 50% 0; }
-.elephant.walking .leg-back-near, .elephant.walking .leg-front-far { animation: step 0.7s ease-in-out infinite; }
-.elephant.walking .leg-front-near, .elephant.walking .leg-back-far { animation: step 0.7s ease-in-out infinite reverse; }
-.elephant.walking .body, .elephant.walking .head { animation: bob 0.35s ease-in-out infinite alternate; }
-@keyframes step { 0% { transform: rotate(14deg); } 50% { transform: rotate(-14deg); } 100% { transform: rotate(14deg); } }
+.skin  { fill: #aeb9c7; stroke: #2b2f36; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.shade { fill: #8a98ad; stroke: #2b2f36; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.line, .crease, .toe, .eye-closed, .wall { fill: none; stroke: #2b2f36; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.crease { stroke-width: 1.4; opacity: 0.6; }
+.toe { stroke-width: 1.6; }
+.wall { stroke-width: 2.6; }
+.dark { fill: #2b2f36; }
+.shine { fill: #fff; }
+.tusk { fill: none; stroke: #2b2f36; stroke-width: 5.6; stroke-linecap: round; }
+.tusk-in { fill: none; stroke: #f7f2e8; stroke-width: 2.6; stroke-linecap: round; }
+.mouth { fill: #6b3d48; stroke: #2b2f36; stroke-width: 2; stroke-linejoin: round; }
+.blush { fill: #e9a9b6; opacity: 0.7; }
+.zzz text { font: 700 13px ui-rounded, -apple-system, sans-serif; fill: #2b2f36; }
+
+
+/* ---- One pose at a time ---- */
+.pose { display: none; }
+.pose-walk .pose.walk, .pose-stand .pose.stand, .pose-trumpet .pose.trumpet,
+.pose-sit .pose.sit, .pose-peek .pose.peek, .pose-sleep .pose.sleep { display: inline; }
+/* Walk and stand share a body; each shows its own trunk. */
+.pose-walk .stand-trunk, .pose-stand .walk-trunk { display: none; }
+
+/* ---- Walk ---- */
+.leg { transform-box: fill-box; transform-origin: 50% 0; }
+.pose-walk .leg.near.back, .pose-walk .leg.far.front { animation: step 0.7s ease-in-out infinite; }
+.pose-walk .leg.near.front, .pose-walk .leg.far.back { animation: step 0.7s ease-in-out infinite reverse; }
+.pose-walk .pose.walk > path, .pose-walk .head { animation: bob 0.35s ease-in-out infinite alternate; }
+@keyframes step { 0%, 100% { transform: rotate(12deg); } 50% { transform: rotate(-12deg); } }
 @keyframes bob { from { transform: translateY(0); } to { transform: translateY(-1.5px); } }
 
-.elephant .ear { transform-box: fill-box; transform-origin: 80% 30%; animation: flap 4s ease-in-out infinite; }
-@keyframes flap { 0%, 88%, 100% { transform: rotate(0); } 92% { transform: rotate(-12deg); } 96% { transform: rotate(4deg); } }
+/* ---- Little life everywhere ---- */
+.ear { transform-box: fill-box; transform-origin: 85% 30%; animation: flap 4s ease-in-out infinite; }
+.ear.right { transform-origin: 15% 30%; }
+@keyframes flap { 0%, 86%, 100% { transform: rotate(0); } 90% { transform: rotate(-10deg); } 95% { transform: rotate(4deg); } }
+.ear.right { animation-name: flap-r; }
+@keyframes flap-r { 0%, 86%, 100% { transform: rotate(0); } 90% { transform: rotate(10deg); } 95% { transform: rotate(-4deg); } }
 
-.elephant .trunk { transform-box: fill-box; transform-origin: 0 0; }
-.elephant.talking .trunk { animation: trunk 0.6s ease-in-out 3; }
-@keyframes trunk { 50% { transform: rotate(-18deg); } }
+.tail { transform-box: fill-box; transform-origin: 100% 0; animation: wag 1.6s ease-in-out infinite; }
+@keyframes wag { 50% { transform: rotate(14deg); } }
 
-.elephant .eye { transform-box: fill-box; transform-origin: 50% 50%; animation: blink 5s infinite; }
-@keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.1); } }
+.trunk { transform-box: fill-box; transform-origin: 0 0; }
+.elephant.talking .stand-trunk, .elephant.talking .sit-trunk { animation: trunk 0.6s ease-in-out 3; }
+@keyframes trunk { 50% { transform: rotate(-14deg); } }
 
-.elephant .tail { transform-box: fill-box; transform-origin: 100% 0; animation: wag 1.6s ease-in-out infinite; }
-@keyframes wag { 50% { transform: rotate(12deg); } }
+/* Trumpet: the trunk sways, the sound pulses. */
+.pose-trumpet .up-trunk { transform-origin: 0 100%; animation: sway 0.5s ease-in-out infinite alternate; }
+@keyframes sway { from { transform: rotate(-4deg); } to { transform: rotate(6deg); } }
+.toot { animation: toot 0.5s steps(2) infinite; }
+@keyframes toot { 50% { opacity: 0; } }
+
+/* Sleep and peek: slow breathing and floating z's. */
+.breathe { transform-box: fill-box; transform-origin: 50% 100%; animation: breathe 3.2s ease-in-out infinite; }
+@keyframes breathe { 50% { transform: scaleY(1.035); } }
+.pose-peek .pose.peek > g:first-child { animation: doze 3.2s ease-in-out infinite; }
+@keyframes doze { 50% { transform: translateY(2px); } }
+.zzz text { animation: float 2.4s ease-in-out infinite; }
+.zzz text:nth-child(2) { animation-delay: 0.8s; }
+.zzz text:nth-child(3) { animation-delay: 1.6s; }
+@keyframes float { 0% { opacity: 0; transform: translateY(6px); } 30%, 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
 
 .elephant.hop svg { animation: hop 0.45s ease-out; }
 @keyframes hop { 40% { translate: 0 -14px; } }
 
-/* The speech bubble, placed above the elephant by pet.js. */
+/* ---- The speech bubble, placed above the elephant by pet.js ---- */
 .bubble {
   position: absolute;
-  bottom: 108px;
+  bottom: 142px;
   left: 0;
   max-width: 320px;
   min-width: 140px;
@@ -55,7 +96,7 @@ html, body {
   padding: 10px 28px 10px 12px;
   background: #fffdf8;
   color: #1d1d1f;
-  border: 2px solid #26292d;
+  border: 2px solid #2b2f36;
   border-radius: 14px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
   transition: opacity 0.2s;
@@ -68,8 +109,8 @@ html, body {
   width: 14px;
   height: 14px;
   background: #fffdf8;
-  border-right: 2px solid #26292d;
-  border-bottom: 2px solid #26292d;
+  border-right: 2px solid #2b2f36;
+  border-bottom: 2px solid #2b2f36;
   transform: rotate(45deg);
 }
 .bubble.is-hidden { opacity: 0; pointer-events: none; }
@@ -91,3 +132,21 @@ html, body {
   padding: 5px 9px; border-radius: 999px; border: 0;
   background: #111; color: #fff; cursor: pointer;
 }
+
+/* ---- Chat ---- */
+.chat { display: flex; gap: 6px; margin-top: 8px; }
+.chat.is-hidden { display: none; }
+.chat-input {
+  flex: 1; min-width: 0;
+  font: 13px -apple-system, BlinkMacSystemFont, sans-serif;
+  padding: 6px 8px; border: 1.5px solid #c9ced6; border-radius: 8px; background: #fff; outline: none;
+}
+.chat-input:focus { border-color: #2b2f36; }
+.chat-send {
+  font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif; text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 5px 10px; border-radius: 999px; border: 0; background: #111; color: #fff; cursor: pointer;
+}
+.bubble.chatting { min-width: 260px; }
+
+/* Leaving and coming back. */
+.elephant.gone { visibility: hidden; }

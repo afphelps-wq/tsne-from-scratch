@@ -161,7 +161,7 @@ const dom = {
  **********************************************/
 
 let renderer = null;
-let pet = null;               // the link to Elephant Pet (src/petBridge.js); quiet when the pet is not running
+let pet = null;               // the link to Ellie, the elephant pet (src/petBridge.js); quiet when the pet is not running
 let currentDataset = null;    // the Dataset (src/dataset.js) every tab works on; null until PBMC3k has loaded
 let cellColors = null;        // Float32Array(3N): r, g, b of every cell, from the dataset's active label column
 let active = null;            // the algorithm tab on screen, or null while the Compare tab is
@@ -212,7 +212,7 @@ function newTab(config) {
     elapsedMs: 0,             // time the current run has spent computing so far, pauses not counted
     lastMetrics: null,        // the current run's 'metrics' message, once it has arrived
     lastPreservation: null,   // the current run's 'preservation' message
-    lastFrame: null,          // the current run's latest 'frame' message, for Elephant Pet
+    lastFrame: null,          // the current run's latest 'frame' message, for Ellie (pet/)
     result: null,             // the latest FINISHED run: see captureResult
   };
 }
@@ -458,7 +458,7 @@ function refreshCompare() {
   });
 }
 
-// What Elephant Pet is told (src/petBridge.js): the dataset, the algorithm tab
+// What Ellie (the elephant pet) is told (src/petBridge.js): the dataset, the algorithm tab
 // on screen with its latest numbers, and every other tab's finished run.
 function petSnapshot() {
   return summarize({

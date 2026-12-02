@@ -1,6 +1,6 @@
-// Everything the elephant says that Claude does not write. Dry, deadpan,
-// unbothered. Each moment has a few lines and one is picked at random, so
-// it does not say the exact same thing every time.
+// Everything Ellie says that Claude does not write. Silly, but totally chill
+// about it. Each moment has a few lines and one is picked at random, so she
+// does not say the exact same thing every time.
 
 export function pick(lines, random = Math.random) {
   return lines[Math.floor(random() * lines.length)];
@@ -8,55 +8,77 @@ export function pick(lines, random = Math.random) {
 
 export const VOICE = {
   connected: [
-    'oh hey, the visualizer is open. i\'ll be down here. click me if you want an opinion.',
-    'visualizer\'s up. i\'ll just be down here pretending not to look at your KL.',
-    'connected. don\'t mind me, just a small elephant monitoring your embeddings.',
+    'oh hey, the visualizer\'s open. i\'ll just hang out down here and judge your perplexity. lovingly.',
+    'visualizer spotted. i am now a lab elephant. click me if you want to chat.',
+    'connected. i see your cells. they see me. we\'re all friends now.',
   ],
   noKey: [
-    'i run on a claude API key and you haven\'t given me one. menu bar 🐘 > set API key. no rush. (some rush.)',
-    'no API key, no hints. right now i\'m purely decorative. menu bar 🐘 > set API key.',
-    'i could tell you things about your clusters, but i don\'t have an API key. menu bar 🐘 > set API key.',
+    'hi, i\'m ellie. i currently have no brain. menu bar 🐘 > set API key and i\'ll get one.',
+    'no API key, so right now i\'m just a decorative elephant. menu bar 🐘 > set API key. i\'ll wait. i have nowhere to be.',
+    'i could say smart things about your clusters but i need a claude API key first. menu bar 🐘 > set API key.',
   ],
   keySaved: [
-    'key\'s in the keychain. we\'re in business.',
-    'got it. locked in the keychain. i\'ll try not to spend it all in one place.',
-    'brain installed. click me whenever.',
+    'brain acquired. big thinky elephant mode.',
+    'got it. tucked it in the keychain like a peanut for later.',
+    'ok i\'m smart now. click me whenever.',
   ],
   badKey: [
-    'that API key got rejected. revoked, expired, or a typo. menu bar 🐘 > set API key.',
-    'anthropic says no to that key. happens. menu bar 🐘 > set API key and give me a working one.',
+    'that API key got bounced. revoked, expired, or a typo. menu bar 🐘 > set API key.',
+    'anthropic looked at that key and said nah. menu bar 🐘 > set API key.',
   ],
   paused: [
-    'ok, eyes off chrome and downloads. i\'ll just walk.',
-    'paused. not looking at anything. just a guy on a walk.',
+    'ok, eyes off chrome and downloads. i\'m just a guy on a walk now.',
+    'paused. i see nothing. i know nothing. i am simply a stroll.',
   ],
   resumed: [
-    'back on watch.',
+    'back on duty. ears up.',
     'watching again. act natural.',
   ],
   newData: (name, n) => pick([
-    `new dataset: ${name}, ${n} cells. let's see what t-SNE does to them.`,
-    `${name}, ${n} cells. fresh data. i'll watch the runs.`,
-    `ok, ${name}. ${n} cells. i'm paying attention now.`,
+    `ooh, new data: ${name}, ${n} cells. let's see what t-SNE does to them.`,
+    `${name}, ${n} cells. fresh cells. i'll keep an ear on the runs.`,
+    `ok ${name}, ${n} cells. hi cells.`,
   ]),
   capHit: (cap) => pick([
-    `that's all ${cap} claude calls for today. i'm cooked. back tomorrow.`,
-    `daily limit hit (${cap} calls). think of it as a rest day.`,
+    `that's all ${cap} claude calls for today. my brain is doing a rest day. back tomorrow.`,
+    `daily limit hit (${cap} calls). i ran my marathon. stretching now.`,
   ]),
   offline: [
     'can\'t reach claude right now. brain\'s buffering. try again in a sec.',
     'claude isn\'t picking up. could be the wifi, could be me. try again in a bit.',
   ],
   nothingToSay: [
-    'nothing worth flagging right now. it looks fine. carry on.',
-    'honestly? nothing to say. that\'s a good sign.',
-    'i looked. nothing to report. back to walking.',
+    'nothing to flag right now. looks fine. i\'ll keep sniffing around.',
+    'honestly? nothing to say. good sign. carry on.',
+    'i looked. nothing weird. back to walking in circles.',
+  ],
+  // Told to go away. She walks off the screen after saying it.
+  leaving: [
+    'ok ok. i\'ll go stand behind something. menu bar 🐘 if you miss me.',
+    'say less. *walks into the void*',
+    'fine. i have snacks to attend to anyway. menu bar 🐘 to call me back.',
+  ],
+  // Called back from the menu bar.
+  back: [
+    'i\'m back. did you miss me. don\'t answer that.',
+    'hello again. i brought nothing.',
+    'returned. refreshed. same elephant.',
+  ],
+  noKeyChat: [
+    'i\'d love to chat but i have no brain yet. menu bar 🐘 > set API key.',
   ],
 };
+
+// Is this message her telling Ellie to go away? Checked before any Claude
+// call, so it works without a key and right away.
+const GO_AWAY = /^\s*(please\s+)?(go away|leave me alone|get lost|go hide|shoo|scram|buzz off|bye+|goodbye|go to sleep|not now|shut up)\b/i;
+export function isGoAway(text) {
+  return GO_AWAY.test(text);
+}
 
 // The API key window.
 export const KEY_WINDOW = {
   saved: 'saved. nom.',
-  notAKey: 'that\'s not an anthropic key. those start with sk-ant-. nice try though.',
+  notAKey: 'that\'s not an anthropic key. those start with sk-ant-. good try though.',
   forgotten: 'key gone. i\'m just vibes now.',
 };

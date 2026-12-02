@@ -1,5 +1,5 @@
 // The Claude API key, encrypted with Electron's safeStorage. On macOS that
-// is a key held in the login Keychain ("elephant-pet Safe Storage"), so the
+// is a key held in the login Keychain ("Ellie Safe Storage"), so the
 // file on disk is useless without her Mac login. The key never goes to the
 // visualizer or anywhere but api.anthropic.com.
 

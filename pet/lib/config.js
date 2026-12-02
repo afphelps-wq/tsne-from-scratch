@@ -1,7 +1,7 @@
 // Everything the pet can be told to do differently, with its defaults.
 //
 // The file the user edits is pet-config.json in Electron's userData folder
-// (~/Library/Application Support/elephant-pet/pet-config.json on macOS).
+// (~/Library/Application Support/Ellie/pet-config.json on macOS).
 // Anything left out of it keeps the default below; loadConfig() merges the two.
 
 import fs from 'node:fs';

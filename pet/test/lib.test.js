@@ -180,3 +180,25 @@ test('every canned line is short, filled in, and calm', () => {
   assert.ok(VOICE.capHit(150).includes('150'));
   assert.equal(pick(['a', 'b', 'c'], () => 0.99), 'c');
 });
+
+import { isGoAway } from '../lib/voice.js';
+import { chatMessages } from '../lib/prompts.js';
+
+test('"go away" and friends are caught before any Claude call', () => {
+  for (const text of ['go away', 'Go away pls', 'leave me alone', 'please go away', 'bye', 'byeee', 'shoo', 'go hide', 'shut up lol']) {
+    assert.equal(isGoAway(text), true, text);
+  }
+  for (const text of ['why did the B cells go away', 'what is perplexity', 'hidden layers?', 'byebye_cells.csv is weird', 'hide the legend', 'leave it running']) {
+    assert.equal(isGoAway(text), false, text);
+  }
+});
+
+test('chatMessages puts what Ellie sees now in the latest message only', () => {
+  const history = [{ role: 'user', content: 'hi' }, { role: 'assistant', content: '{"say":"hey"}' }];
+  const messages = chatMessages(history, 'is my run ok?', SNAPSHOT, { title: 'A paper', url: 'https://x.org' });
+  assert.equal(messages.length, 3);
+  assert.deepEqual(messages.slice(0, 2), history);
+  assert.match(messages[2].content, /Trustworthiness: 0.901/);
+  assert.match(messages[2].content, /A paper/);
+  assert.match(messages[2].content, /She says: is my run ok\?/);
+});

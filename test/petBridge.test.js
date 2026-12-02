@@ -1,4 +1,4 @@
-// src/petBridge.js: the snapshot the page sends Elephant Pet, and the
+// src/petBridge.js: the snapshot the page sends Ellie (pet/), and the
 // connection that stays quiet when the pet is not running.
 
 import { test } from 'node:test';

@@ -8,8 +8,9 @@ import { VOICE, pick } from './voice.js';
 export function createClaude({ apiKey, model, effort, budget, log = console }) {
   const client = new Anthropic({ apiKey });
 
-  // ask(userText, { urgent }) -> { worth_saying, say, mood, dataset } | null
-  async function ask(userText, { urgent = false } = {}) {
+  // ask(input, { urgent }) -> { worth_saying, say, mood, leave, dataset } | null
+  // input is the user text, or a whole messages array (chat).
+  async function ask(input, { urgent = false } = {}) {
     if (!budget.allow({ urgent })) return null;
     try {
       const response = await client.beta.messages.create({
@@ -19,14 +20,14 @@ export function createClaude({ apiKey, model, effort, budget, log = console }) {
         fallbacks: 'default',             // a declined request is re-run on Anthropic's recommended fallback model
         output_config: { effort, format: { type: 'json_schema', schema: ANSWER_SCHEMA } },
         system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-        messages: [{ role: 'user', content: userText }],
+        messages: typeof input === 'string' ? [{ role: 'user', content: input }] : input,
       });
       if (response.stop_reason === 'refusal') return null;
       const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
       return JSON.parse(text);
     } catch (error) {
       if (error instanceof Anthropic.AuthenticationError) {
-        return { worth_saying: true, say: pick(VOICE.badKey), mood: 'concerned', dataset: null };
+        return { worth_saying: true, say: pick(VOICE.badKey), mood: 'concerned', leave: false, dataset: null };
       }
       if (error instanceof Anthropic.RateLimitError) {
         log.warn('Claude rate limit; staying quiet this time.');

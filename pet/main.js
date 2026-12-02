@@ -1,8 +1,8 @@
-// Elephant Pet: the Electron main process.
+// Ellie, the elephant pet: the Electron main process.
 //
 // What runs here
 //   - The pet window: transparent, always on top, the full width of the
-//     screen and 320 px tall at the bottom. Clicks go through it to the apps
+//     screen and 380 px tall at the bottom. Clicks go through it to the apps
 //     underneath except where the elephant or its bubble is.
 //   - A menu bar item (the elephant emoji) with Pause, Set API key, Open
 //     settings file and Quit.
@@ -25,20 +25,22 @@ import { activeTab, readPage } from './lib/chrome.js';
 import { watchFolder } from './lib/downloads.js';
 import { assess } from './lib/files.js';
 import { isScienceUrl, isSiteUrl, findAccessions, geoUrl } from './lib/page.js';
-import { askPrompt, pagePrompt, runPrompt } from './lib/prompts.js';
+import { askPrompt, pagePrompt, runPrompt, chatMessages } from './lib/prompts.js';
 import { createBudget } from './lib/budget.js';
 import { createClaude } from './lib/claude.js';
 import { createKeystore } from './lib/keystore.js';
-import { VOICE, KEY_WINDOW, pick } from './lib/voice.js';
+import { VOICE, KEY_WINDOW, pick, isGoAway } from './lib/voice.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const WINDOW_HEIGHT = 320;   // room for the elephant and a bubble with two rows of buttons
+const WINDOW_HEIGHT = 380;   // room for Ellie and a chat bubble above her
 
 let config;
 let petWindow = null;
 let keyWindow = null;
 let tray = null;
 let paused = false;
+let away = false;            // told to go away: walked off, window hidden until called back
+const chatHistory = [];     // the last few chat turns, for context
 let claude = null;
 let keystore;
 let budget;
@@ -128,7 +130,7 @@ function createPetWindow() {
 function openKeyWindow() {
   if (keyWindow) { keyWindow.focus(); return; }
   keyWindow = new BrowserWindow({
-    width: 420, height: 230, resizable: false, title: 'Elephant Pet: API key',
+    width: 420, height: 230, resizable: false, title: 'Ellie: API key',
     webPreferences: { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true },
   });
   keyWindow.loadFile(path.join(here, 'renderer', 'key.html'));
@@ -138,7 +140,7 @@ function openKeyWindow() {
 function createTray(configFile) {
   tray = new Tray(nativeImage.createEmpty());
   tray.setTitle('🐘');
-  tray.setToolTip('Elephant Pet');
+  tray.setToolTip('Ellie');
   tray.configFile = configFile;
   refreshTray();
 }
@@ -149,13 +151,13 @@ function refreshTray() {
     { label: state.siteConnected ? 'Visualizer: connected' : 'Visualizer: not open', enabled: false },
     { label: claude ? `Claude: ${budget.used()} of ${config.dailyCallCap} calls today` : 'Claude: no API key', enabled: false },
     { type: 'separator' },
+    { label: away ? 'Ellie: come back' : 'Ellie: go away', click: () => (away ? comeBack() : goAway()) },
     { label: 'Give me a hint', click: () => askNow() },
     { label: 'Open visualizer', click: () => shell.openExternal(config.siteUrl) },
     { label: paused ? 'Resume watching' : 'Pause watching', click: () => { paused = !paused; refreshTray(); say({ say: pick(paused ? VOICE.paused : VOICE.resumed), mood: 'curious' }); } },
     { type: 'separator' },
     { label: 'Set API key…', click: openKeyWindow },
     { label: 'Open settings file', click: () => shell.openPath(tray.configFile) },
-    { label: 'Show or hide the elephant', click: () => (petWindow.isVisible() ? petWindow.hide() : petWindow.showInactive()) },
     { type: 'separator' },
     { label: 'Quit', role: 'quit' },
   ]));
@@ -168,7 +170,7 @@ function refreshTray() {
 
 // Show a bubble. `answer` is { say, mood, actions? }.
 function say(answer) {
-  if (!petWindow || !answer?.say) return;
+  if (!petWindow || !answer?.say || away) return;
   petWindow.webContents.send('pet:say', { text: answer.say, mood: answer.mood ?? 'happy', actions: answer.actions ?? [] });
 }
 
@@ -176,7 +178,21 @@ ipcMain.on('pet:hover', (_event, over) => {
   petWindow?.setIgnoreMouseEvents(!over, { forward: true });
 });
 
-ipcMain.on('pet:clicked', () => askNow());
+ipcMain.on('pet:hint', () => askNow());
+ipcMain.on('pet:chat', (_event, text) => chat(String(text)));
+ipcMain.on('pet:left', () => { petWindow?.setFocusable(false); petWindow?.hide(); });
+
+// The chat box needs keyboard focus; the rest of the time Ellie never takes it.
+ipcMain.on('pet:focus', (_event, on) => {
+  if (!petWindow) return;
+  petWindow.setFocusable(Boolean(on));
+  if (on) {
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    petWindow.focus();
+  } else {
+    petWindow.blur();
+  }
+});
 
 // A bubble button. Only these kinds exist; the URL of 'open-url' must be
 // one the pet put there itself (a GEO page or the site).
@@ -234,6 +250,7 @@ async function onStats(snapshot, reason) {
 }
 
 async function askNow() {
+  if (away) return;
   if (!claude) { openKeyWindow(); return; }
   petWindow?.webContents.send('pet:thinking');
   const page = state.tab && isScienceUrl(state.tab.url, config.scienceHosts) ? state.tab : null;
@@ -241,6 +258,43 @@ async function askNow() {
   refreshTray();
   if (answer) say({ ...answer, say: answer.worth_saying ? answer.say : pick(VOICE.nothingToSay), actions: datasetActions(answer) });
   else say({ say: budget.used() >= config.dailyCallCap ? VOICE.capHit(config.dailyCallCap) : pick(VOICE.offline), mood: 'concerned' });
+}
+
+// She typed something. "go away" and friends work at once, without Claude.
+async function chat(text) {
+  if (isGoAway(text)) { goAway(); return; }
+  if (!claude) { say({ say: pick(VOICE.noKeyChat), mood: 'concerned' }); return; }
+  petWindow?.webContents.send('pet:thinking');
+  const page = state.tab && isScienceUrl(state.tab.url, config.scienceHosts) ? state.tab : null;
+  const messages = chatMessages(chatHistory, text, state.stats, page);
+  const answer = await claude.ask(messages, { urgent: true });
+  refreshTray();
+  if (!answer) {
+    say({ say: budget.used() >= config.dailyCallCap ? VOICE.capHit(config.dailyCallCap) : pick(VOICE.offline), mood: 'concerned' });
+    return;
+  }
+  // Remember the turn without the snapshot, which is resent fresh each time.
+  chatHistory.push({ role: 'user', content: text }, { role: 'assistant', content: JSON.stringify(answer) });
+  while (chatHistory.length > 12) chatHistory.splice(0, 2);
+  if (answer.leave) { say({ say: answer.say, mood: 'curious' }); goAway({ quiet: true }); return; }
+  say({ ...answer, say: answer.say || pick(VOICE.nothingToSay), actions: datasetActions(answer) });
+}
+
+// Walk off the screen; the window hides when she is gone (pet:left).
+function goAway({ quiet = false } = {}) {
+  if (away) return;
+  if (!quiet) say({ say: pick(VOICE.leaving), mood: 'curious' });
+  away = true;
+  refreshTray();
+  setTimeout(() => petWindow?.webContents.send('pet:leave'), 1800);
+}
+
+function comeBack() {
+  away = false;
+  refreshTray();
+  petWindow?.showInactive();
+  petWindow?.webContents.send('pet:return');
+  setTimeout(() => say({ say: pick(VOICE.back), mood: 'happy' }), 2500);
 }
 
 async function pollChrome() {
