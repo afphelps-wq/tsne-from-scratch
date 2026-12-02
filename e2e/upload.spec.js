@@ -122,6 +122,9 @@ test('1. a counts CSV: pick cell_type, run t-SNE, see a score and the CSV\'s cat
   await expect(dialog(page).locator('.size-text')).toContainText('under the 5,000 cap, all kept');
   await load(page);
   await expect(page.locator('.dataset-name')).toHaveText('Dataset: tiny_counts (300 cells, your data)');
+  // The top bar's readout names the same dataset.
+  await expect(page.locator('.top-readout-name')).toHaveText('tiny_counts');
+  await expect(page.locator('.top-readout-cells')).toHaveText('300');
 
   expect(await runTab(page, 't-SNE')).toBe('Done');
   await expect(readout(page, 'Iteration')).toHaveText('1000 / 1000');
@@ -252,6 +255,9 @@ test('7. "Back to PBMC3k" restores the built-in data: t-SNE ends at trustworthin
   await expect(page.getByRole('button', { name: 'Back to PBMC3k' })).toBeHidden();
   await expect(page.getByRole('tab', { name: 'ZIFA', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
 
+  await expect(page.locator('.top-readout-name')).toHaveText('PBMC3k');
+  await expect(page.locator('.top-readout-cells')).toHaveText('2,638');
+
   expect(await runTab(page, 't-SNE')).toBe('Done');
   await expect(readout(page, 'Trustworthiness')).toHaveText('0.898 (k = 10)');
   await expect(page.locator('.legend-title')).toHaveText('Cell types');
@@ -278,5 +284,26 @@ test('8. at 375 px the whole upload flow works, with no sideways scrolling', asy
   await expect(page.getByLabel('Color by', { exact: true }).locator('option')).toHaveText(['cell_type', 'k-means (k = 5)', 'One color (no labels)']);
   await expectNoSidewaysScroll(page);
   await page.getByText('About this dataset').click();
+  await expectNoSidewaysScroll(page);
+});
+
+test('9. the page around the playground: one heading, section links that do not switch tabs', async ({ page }) => {
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('t-SNE, written from scratch.');
+  await expect(page.locator('.top-readout')).toContainText('PBMC3k');
+  // The intro under the tab bar is the registry's, word for word.
+  await page.getByRole('tab', { name: 'UMAP', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'UMAP', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  // "Run it" and the top bar's link go to the playground; the tab on screen stays.
+  await page.getByRole('link', { name: /Run it/ }).click();
+  await expect(page).toHaveURL(/#playground$/);
+  await expect(page.getByRole('tab', { name: 'UMAP', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#playground')).toBeInViewport();
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Playground' }).click();
+  await expect(page.getByRole('tab', { name: 'UMAP', exact: true })).toHaveAttribute('aria-selected', 'true');
+  // The footer credits the data and says AI was used.
+  await expect(page.getByRole('contentinfo')).toContainText('10x Genomics');
+  await expect(page.getByRole('contentinfo')).toContainText('AI assistance');
   await expectNoSidewaysScroll(page);
 });

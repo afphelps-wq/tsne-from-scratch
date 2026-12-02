@@ -14,7 +14,47 @@
        .shell is the rounded body around the playground. The <main> inside it,
        and everything in that, is the app: main.js, compare.js and upload.js
        look its elements up by class, so nothing in there is renamed or moved. -->
+  <!-- The top bar: the brand, the page's sections, and which data is loaded
+       (main.js keeps the readout on the right in step with the dataset). -->
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <a class="brand" href="./">
+        <span class="brand-dot"></span>
+        <span class="brand-name">t-SNE / from scratch</span>
+        <span class="brand-sub">Dimensionality reduction playground</span>
+      </a>
+      <nav class="top-nav" aria-label="Sections">
+        <a class="top-nav-link" href="#playground">Playground</a>
+      </nav>
+      <p class="top-readout"><span class="visually-hidden">Dataset: </span><span class="top-readout-name">PBMC3k</span> <span aria-hidden="true">&middot;</span> <span class="top-readout-cells">2,638</span><span class="visually-hidden"> cells</span></p>
+    </div>
+  </header>
+
   <div class="site">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-text">
+      <p class="eyebrow">15-113 &middot; Project 3</p>
+      <h1 class="hero-title" id="hero-title">t-SNE, written from scratch.</h1>
+      <p class="hero-sub">Four ways to flatten thousands of cells into one picture, each implemented without a library and running live in your browser. Start with 2,638 blood cells, or bring your own data.</p>
+      <div class="hero-actions">
+        <a class="button button-primary" href="#playground">Run it &#9656;</a>
+      </div>
+    </div>
+    <!-- A still picture of what the playground draws: three clusters on a
+         dot grid. Decoration only, so it is hidden from screen readers. The
+         three colors are cell-type colors of the built-in data (style.css). -->
+    <div class="hero-card" aria-hidden="true">
+      <svg class="hero-plot" viewBox="0 0 360 300" role="presentation" focusable="false">
+            <g class="hero-dots hero-dots-a"><circle cx="114" cy="90" r="3.2"/><circle cx="95" cy="105" r="3.2"/><circle cx="109" cy="111" r="3.2"/><circle cx="84" cy="97" r="3.2"/><circle cx="99" cy="118" r="3.2"/><circle cx="121" cy="111" r="3.2"/><circle cx="110" cy="106" r="3.2"/><circle cx="118" cy="89" r="3.2"/><circle cx="136" cy="124" r="3.2"/><circle cx="142" cy="98" r="3.2"/><circle cx="129" cy="105" r="3.2"/><circle cx="98" cy="122" r="3.2"/><circle cx="102" cy="95" r="3.2"/><circle cx="118" cy="88" r="3.2"/><circle cx="105" cy="118" r="3.2"/><circle cx="134" cy="114" r="3.2"/><circle cx="133" cy="96" r="3.2"/><circle cx="131" cy="126" r="3.2"/><circle cx="134" cy="63" r="3.2"/><circle cx="142" cy="95" r="3.2"/><circle cx="87" cy="131" r="3.2"/><circle cx="121" cy="93" r="3.2"/><circle cx="86" cy="105" r="3.2"/><circle cx="114" cy="124" r="3.2"/><circle cx="135" cy="85" r="3.2"/><circle cx="138" cy="117" r="3.2"/><circle cx="120" cy="115" r="3.2"/><circle cx="121" cy="86" r="3.2"/><circle cx="104" cy="108" r="3.2"/><circle cx="109" cy="128" r="3.2"/><circle cx="110" cy="63" r="3.2"/><circle cx="102" cy="122" r="3.2"/><circle cx="102" cy="85" r="3.2"/><circle cx="112" cy="86" r="3.2"/></g>
+            <g class="hero-dots hero-dots-b"><circle cx="269" cy="93" r="3.2"/><circle cx="266" cy="118" r="3.2"/><circle cx="256" cy="84" r="3.2"/><circle cx="255" cy="81" r="3.2"/><circle cx="241" cy="68" r="3.2"/><circle cx="258" cy="88" r="3.2"/><circle cx="262" cy="97" r="3.2"/><circle cx="243" cy="96" r="3.2"/><circle cx="256" cy="93" r="3.2"/><circle cx="274" cy="72" r="3.2"/><circle cx="251" cy="94" r="3.2"/><circle cx="278" cy="63" r="3.2"/><circle cx="258" cy="59" r="3.2"/><circle cx="271" cy="72" r="3.2"/><circle cx="272" cy="83" r="3.2"/><circle cx="260" cy="105" r="3.2"/><circle cx="261" cy="85" r="3.2"/><circle cx="268" cy="108" r="3.2"/><circle cx="271" cy="76" r="3.2"/><circle cx="259" cy="71" r="3.2"/><circle cx="248" cy="84" r="3.2"/><circle cx="239" cy="85" r="3.2"/><circle cx="249" cy="98" r="3.2"/><circle cx="279" cy="85" r="3.2"/></g>
+            <g class="hero-dots hero-dots-c"><circle cx="200" cy="234" r="3.2"/><circle cx="229" cy="202" r="3.2"/><circle cx="199" cy="201" r="3.2"/><circle cx="245" cy="242" r="3.2"/><circle cx="214" cy="220" r="3.2"/><circle cx="210" cy="213" r="3.2"/><circle cx="209" cy="209" r="3.2"/><circle cx="249" cy="210" r="3.2"/><circle cx="205" cy="203" r="3.2"/><circle cx="207" cy="199" r="3.2"/><circle cx="215" cy="210" r="3.2"/><circle cx="240" cy="212" r="3.2"/><circle cx="208" cy="197" r="3.2"/><circle cx="224" cy="221" r="3.2"/><circle cx="213" cy="230" r="3.2"/><circle cx="199" cy="227" r="3.2"/><circle cx="225" cy="217" r="3.2"/><circle cx="243" cy="217" r="3.2"/><circle cx="182" cy="209" r="3.2"/><circle cx="205" cy="209" r="3.2"/><circle cx="227" cy="209" r="3.2"/><circle cx="227" cy="209" r="3.2"/><circle cx="212" cy="218" r="3.2"/><circle cx="232" cy="208" r="3.2"/><circle cx="195" cy="206" r="3.2"/><circle cx="204" cy="204" r="3.2"/><circle cx="203" cy="205" r="3.2"/><circle cx="210" cy="213" r="3.2"/><circle cx="198" cy="220" r="3.2"/><circle cx="207" cy="204" r="3.2"/></g>
+            <text class="hero-label" x="112" y="48">CD4 T cells</text>
+            <text class="hero-label" x="262" y="40">B cells</text>
+            <text class="hero-label" x="214" y="270">Monocytes</text>
+      </svg>
+    </div>
+  </section>
+
   <div class="shell" id="playground">
   <main class="page">
     <header>
@@ -126,6 +166,16 @@
   </main>
   </div>
   </div>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <p class="site-footer-text">Data: PBMC3k, 2,638 human blood cells measured by 10x Genomics, as prepared by scanpy. Your own files, if you load any, are read in this browser tab only.</p>
+      <p class="site-footer-text">Parts of this project were written with AI assistance (Claude).</p>
+      <nav class="site-footer-nav" aria-label="Footer">
+        <a href="https://github.com/afphelps-wq/tsne-from-scratch">Source on GitHub</a>
+      </nav>
+    </div>
+  </footer>
 
   <!-- The upload panel. src/upload.js fills the empty elements; the controls
        are declared in src/uploadPlan.js. A <dialog> opened with showModal()

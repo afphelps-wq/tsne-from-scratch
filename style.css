@@ -27,6 +27,12 @@
   --color-on-primary: #ffffff;
   --color-accent: #2f80d0;      /* focus ring and link underlines only: never a control's fill */
   --dot-grid: #c8cbd0;          /* the dots of the hero card and the drop zone */
+  /* The hero card's three clusters. These are data colors (the first three
+     cell types of the built-in data, data/meta.json), used here because the
+     card is a picture of the data. They are never used for a control. */
+  --hero-cluster-a: #1f77b4;
+  --hero-cluster-b: #2ca02c;
+  --hero-cluster-c: #ff7f0e;
   --color-error-text: #7a1c14;
   --color-error-surface: #fde8e6;
   --color-error-border: #e5a39c;
@@ -96,6 +102,7 @@
 
   /* Sizes */
   --page-max-width: 1200px;
+  --top-bar-height: 56px;
   --measure: 68ch;              /* the width of a column of prose */
   --intro-max-width: 62ch;
   --sidebar-width: 240px;       /* the controls and legend column; 320px from 1024px up (see the layout) */
@@ -152,13 +159,219 @@ body {
   padding: var(--space-5) var(--space-4);
 }
 
+html { scroll-behavior: smooth; }               /* a link to a section glides there ... */
+
+@media (prefers-reduced-motion: reduce) {       /* ... unless the visitor has asked for less motion */
+  html { scroll-behavior: auto; }
+}
+
+
+/* ==========================================================================
+   Top bar: the sampler's header strip. Brand on the left, the page's
+   sections in the middle, the loaded dataset on the right.
+   ========================================================================== */
+.top-bar {
+  background: var(--surface-shell);
+  border-bottom: var(--border);
+}
+
+.top-bar-inner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  max-width: var(--page-max-width);
+  min-height: var(--top-bar-height);
+  margin: 0 auto;
+  padding: 0 var(--space-4);
+}
+
+.brand,
+.top-nav-link,
+.top-readout,
+.eyebrow,
+.site-footer-nav {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-label);
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  text-decoration: none;
+}
+
+.brand-dot {
+  flex: none;
+  width: var(--swatch-size);
+  height: var(--swatch-size);
+  background: var(--color-text);
+  border-radius: var(--radius-round);
+}
+
+.brand-name {
+  font-weight: var(--font-weight-brand);
+  letter-spacing: var(--brand-tracking);
+  white-space: nowrap;
+}
+
+.brand-sub { color: var(--color-muted); white-space: nowrap; }
+
+.top-nav {
+  display: flex;
+  gap: var(--space-5);
+  margin-left: auto;
+}
+
+.top-nav-link {
+  color: var(--color-muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.top-nav-link:hover,
+.top-nav-link[aria-current="page"] { color: var(--color-text); }
+
+.top-readout {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  background: var(--plot-background);
+  border: var(--border);
+  border-radius: var(--radius-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.top-readout-name { font-weight: var(--font-weight-brand); }
+
+/* A narrow window has room for the brand and one link. */
+@media (max-width: 1099px) {
+  .brand-sub { display: none; }
+}
+
+@media (max-width: 819px) {
+  .top-bar-inner { gap: var(--space-3); }
+  .top-readout,
+  .top-nav-link:not(.top-nav-link-keep) { display: none; }
+}
+
+
+/* ==========================================================================
+   Hero: what this is, in one heading and two lines, and the way in.
+   ========================================================================== */
+.hero {
+  display: grid;
+  gap: var(--space-6);
+  align-items: center;
+  padding: var(--space-7) 0 var(--space-6);
+}
+
+@media (min-width: 1024px) {
+  .hero {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    padding: var(--space-8) 0 var(--space-7);
+  }
+}
+
+.eyebrow {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+  font-weight: var(--font-weight-strong);
+}
+
+.hero-title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-size-hero);
+  font-weight: var(--font-weight-strong);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.hero-sub {
+  max-width: 52ch;
+  margin: 0 0 var(--space-5);
+  color: var(--color-muted);
+  font-size: 1.125rem;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* The picture: a white card with the dot grid, and three clusters on it. */
+.hero-card {
+  padding: var(--space-3);
+  background-color: var(--plot-background);
+  background-image: var(--pattern-dots);
+  background-size: var(--pattern-dots-size);
+  border: var(--border);
+  border-radius: var(--radius-large);
+}
+
+.hero-plot {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.hero-dots-a { fill: var(--hero-cluster-a); }
+.hero-dots-b { fill: var(--hero-cluster-b); }
+.hero-dots-c { fill: var(--hero-cluster-c); }
+
+.hero-label {
+  fill: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: var(--font-weight-strong);
+  letter-spacing: var(--label-tracking);
+  text-anchor: middle;
+  text-transform: uppercase;
+}
+
+
+/* ==========================================================================
+   Footer
+   ========================================================================== */
+.site-footer {
+  background: var(--surface-shell);
+  border-top: var(--border);
+}
+
+.site-footer-inner {
+  display: grid;
+  gap: var(--space-2);
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4);
+}
+
+.site-footer-text {
+  max-width: var(--measure);
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.site-footer-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin-top: var(--space-2);
+}
+
+
 /* The outer wrapper of everything between the top bar and the footer, and
    inside it the shell: the sampler's rounded body, which holds the whole
    playground. */
 .site {
   max-width: var(--page-max-width);
   margin: 0 auto;
-  padding: var(--space-5) var(--space-4) var(--space-7);
+  padding: 0 var(--space-4) var(--space-7);
 }
 
 .shell {
@@ -180,6 +393,11 @@ body {
     border-radius: var(--radius-large);
   }
 }
+
+/* The hero carries the page's heading now. The playground's own title is
+   still in the HTML (the app's markup is left as it is) but is not shown, so
+   that the page has one top-level heading and not two. */
+.shell .page-title { display: none; }
 
 .page-title {
   margin: 0 0 var(--space-1);
@@ -315,7 +533,6 @@ a {
   align-items: center;
   gap: var(--space-2) var(--space-3);
   min-height: var(--dataset-bar-height);
-  margin-top: var(--space-2);
 }
 
 .dataset-name {
