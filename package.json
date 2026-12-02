@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@tensorflow/tfjs": "4.22.0"
   }
 }

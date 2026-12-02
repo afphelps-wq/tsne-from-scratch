@@ -13,9 +13,18 @@
     <header>
       <h1 class="page-title">t-SNE from scratch</h1>
       <!-- The page began as t-SNE alone and kept its name; this line says what else is here. -->
-      <p class="page-tagline">Four ways to draw the same 2,638 blood cells in 2D: t-SNE, UMAP, scvis and ZIFA.</p>
+      <p class="page-tagline">Four ways to draw single cells in 2D: t-SNE, UMAP, scvis and ZIFA, on PBMC3k or your own data.</p>
+      <!-- Which data every tab works on. main.js fills in the name and builds the
+           buttons (test/uploadPlan.test.js checks that this text and main.js's
+           stay the same, so the page does not jump when the data arrives). -->
+      <div class="dataset-bar">
+        <p class="dataset-name">Dataset: <strong class="dataset-title">PBMC3k</strong> <span class="dataset-detail">(2,638 cells, built-in)</span></p>
+        <div class="dataset-actions"><!-- built by main.js from DATASET_ACTIONS --></div>
+      </div>
       <!-- One tab per algorithm, built by main.js from src/algorithms.js. -->
       <nav class="tab-bar" role="tablist" aria-label="Algorithm"></nav>
+      <!-- Why a tab cannot be opened with the current dataset. Empty and hidden when every tab can. -->
+      <p class="tab-note is-hidden" id="tab-note"></p>
     </header>
 
     <!-- Shown only where scripts are switched off: without them there is no page. -->
@@ -43,7 +52,7 @@
 
         <section class="plot-panel" aria-label="Plot">
           <canvas class="plot-canvas" role="img" aria-label="Animated plot of the cells, colored by cell type"></canvas>
-          <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for its cell type.</p>
+          <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for <span class="plot-hint-what">its cell type</span>.</p>
         </section>
 
         <section class="controls-panel" aria-label="Controls">
@@ -57,51 +66,126 @@
         </section>
 
         <section class="legend-panel">
-          <h2 class="panel-title">Cell types</h2>
-          <ul class="legend-list"><!-- built by main.js from data/meta.json --></ul>
+          <!-- The name of the label column the cells are colored by; main.js sets it from the dataset. -->
+          <h2 class="panel-title legend-title">Cell types</h2>
+          <!-- Which label column colors the cells. Shown for uploaded data only
+               (the built-in data has one column). Switching recolors; nothing runs again. -->
+          <div class="color-by is-hidden">
+            <label class="color-by-label" for="color-by-select">Color by</label>
+            <select class="color-by-select" id="color-by-select"></select>
+          </div>
+          <ul class="legend-list"><!-- built by main.js from the dataset's active label column --></ul>
           <!-- What a ring means, shown only while some cells are drawn as rings. -->
           <p class="legend-ring is-hidden"><span class="legend-swatch legend-swatch-ring"></span><span class="legend-ring-text"></span></p>
+          <!-- Everything that was done to uploaded data on its way in. Hidden for the built-in data. -->
+          <details class="dataset-notes is-hidden">
+            <summary class="dataset-notes-summary">About this dataset</summary>
+            <ul class="dataset-notes-list"><!-- built by main.js from the dataset's notes --></ul>
+          </details>
         </section>
       </div>
 
       <!-- The Compare tab's view, shown in place of the grid above. src/compare.js fills it. -->
       <div class="compare-view is-hidden">
+        <!-- Every "10" in here is the scores' neighborhood size, in a .scoring-k span:
+             main.js sets them all from the dataset (fewer only for data of under 22 cells). -->
         <div class="toggle">
           <label class="toggle-label"><input class="toggle-input compare-color-toggle" type="checkbox" aria-describedby="compare-color-hint">Color by neighbor preservation</label>
-          <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its 10 nearest neighbors in the data are still among its 10 nearest in that picture.</p>
+          <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its <span class="scoring-k">10</span> nearest neighbors in the data are still among its <span class="scoring-k">10</span> nearest in that picture.</p>
         </div>
 
-        <ul class="legend-list compare-legend-list" aria-label="Cell types"><!-- built by main.js from data/meta.json --></ul>
+        <ul class="legend-list compare-legend-list" aria-label="Cell types"><!-- built by main.js from the dataset's active label column --></ul>
         <!-- The color scale of the toggle above: a bar from "none kept" to "all kept". -->
-        <p class="ramp-legend is-hidden"><span>0 of 10 neighbors kept</span><span class="ramp-legend-bar"></span><span>all 10 kept</span></p>
+        <p class="ramp-legend is-hidden"><span>0 of <span class="scoring-k">10</span> neighbors kept</span><span class="ramp-legend-bar"></span><span>all <span class="scoring-k">10</span> kept</span></p>
 
         <div class="compare-grid"><!-- one panel per algorithm, built by compare.js --></div>
 
         <div class="table-scroll">
           <table class="metrics-table">
+            <!-- main.js adds the name of the dataset to the caption. -->
             <caption class="metrics-caption">Scores of the pictures above</caption>
             <thead>
               <tr>
                 <th scope="col">Algorithm</th>
                 <!-- &shy; = a place where this long word may break, with a hyphen, on a narrow screen -->
-                <th scope="col">Trust&shy;worthiness <span class="metrics-unit">(k = 10)</span></th>
-                <th scope="col">Neighbors kept <span class="metrics-unit">(mean, k = 10)</span></th>
+                <th scope="col">Trust&shy;worthiness <span class="metrics-unit">(k = <span class="scoring-k">10</span>)</span></th>
+                <th scope="col">Neighbors kept <span class="metrics-unit">(mean, k = <span class="scoring-k">10</span>)</span></th>
                 <th scope="col">Runtime</th>
               </tr>
             </thead>
             <tbody class="metrics-body"><!-- one row per algorithm, built by compare.js --></tbody>
           </table>
         </div>
-        <p class="compare-note">Trustworthiness is 1 when every cell's 10 nearest neighbors in the picture are also among its 10 nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its 10 nearest in the data, the share still among its 10 nearest in the picture, averaged over cells. Both are measured against the 50 principal components, for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js.</p>
+        <p class="compare-note">Trustworthiness is 1 when every cell's <span class="scoring-k">10</span> nearest neighbors in the picture are also among its <span class="scoring-k">10</span> nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its <span class="scoring-k">10</span> nearest in the data, the share still among its <span class="scoring-k">10</span> nearest in the picture, averaged over cells. Both are measured against the numbers the tabs were given (for PBMC3k, its 50 principal components), for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js.</p>
       </div>
     </div>
 
     <footer class="page-footer">
-      <p>Data: PBMC3k, 2,638 human blood cells measured by 10x Genomics, as prepared by scanpy. Nothing is uploaded: every picture is computed in your browser. <a href="https://github.com/afphelps-wq/tsne-from-scratch">Source code on GitHub</a>.</p>
+      <p>Built-in data: PBMC3k, 2,638 human blood cells measured by 10x Genomics, as prepared by scanpy. Nothing is uploaded, your own files included: every picture is computed in your browser. <a href="https://github.com/afphelps-wq/tsne-from-scratch">Source code on GitHub</a>.</p>
     </footer>
+    <p class="tooltip is-hidden" role="tooltip"></p>
   </main>
 
-  <p class="tooltip is-hidden" role="tooltip"></p>
+  <!-- The upload panel. src/upload.js fills the empty elements; the controls
+       are declared in src/uploadPlan.js. A <dialog> opened with showModal()
+       keeps the keyboard focus inside itself and closes on Escape. -->
+  <dialog class="upload-dialog" aria-labelledby="upload-title">
+    <div class="upload-header">
+      <h2 class="upload-title" id="upload-title">Use your own data</h2>
+      <button class="button upload-close" type="button">Close</button>
+    </div>
+    <p class="upload-privacy">Your files are read in this browser tab only. Nothing is uploaded.</p>
+
+    <section class="upload-step" aria-labelledby="upload-files-title">
+      <h3 class="panel-title" id="upload-files-title">1. Files</h3>
+      <div class="drop-zone">
+        <p class="drop-zone-text">Drop a 10x folder or one CSV/TSV file here, or</p>
+        <div class="drop-zone-buttons">
+          <!-- Each input sits inside its label, which is drawn as the button. -->
+          <label class="button file-button">Choose files<input class="file-input" type="file" multiple></label>
+          <label class="button file-button">Choose a folder<input class="folder-input" type="file" webkitdirectory></label>
+        </div>
+      </div>
+      <p class="upload-hint">A 10x folder is matrix.mtx, barcodes.tsv and features.tsv (or genes.tsv), each plain or .gz; add a metadata CSV with a barcode column to color the cells by its columns. A table is one CSV or TSV of counts or of other numbers, at most 2 GB. At most 5,000 cells are kept.</p>
+      <ul class="recognized-list" aria-live="polite" aria-label="What was recognized"></ul>
+      <p class="upload-problems is-hidden" role="alert"></p>
+      <details class="sample-files">
+        <summary>Download sample files</summary>
+        <div class="sample-list"><!-- built by upload.js from SAMPLE_FILES --></div>
+        <button class="button sample-button" type="button">Or use the sample 10x folder without downloading it</button>
+      </details>
+    </section>
+
+    <section class="upload-step upload-preview is-hidden" aria-labelledby="upload-preview-title">
+      <h3 class="panel-title" id="upload-preview-title">2. Preview</h3>
+      <p class="preview-summary"></p>
+      <!-- A wide table scrolls sideways inside this box. tabindex makes the box
+           a keyboard stop, so that it can be scrolled with the arrow keys. -->
+      <div class="table-scroll preview-scroll" role="region" aria-label="The first lines of the table" tabindex="0"><table class="preview-table"></table></div>
+      <div class="table-controls"><!-- built by upload.js from TABLE_CONTROLS --></div>
+      <div class="role-list" role="group" aria-label="What each column is"></div>
+    </section>
+
+    <section class="upload-step upload-labels is-hidden" aria-labelledby="upload-labels-title">
+      <h3 class="panel-title" id="upload-labels-title">3. Labels</h3>
+      <div class="label-choices" role="radiogroup" aria-labelledby="upload-labels-title"></div>
+    </section>
+
+    <section class="upload-step upload-size is-hidden" aria-labelledby="upload-size-title">
+      <h3 class="panel-title" id="upload-size-title">4. Size</h3>
+      <p class="size-text" aria-live="polite"></p>
+      <div class="size-controls"><!-- built by upload.js from SIZE_CONTROLS --></div>
+    </section>
+
+    <div class="upload-run">
+      <p class="upload-error is-hidden" role="alert"></p>
+      <ol class="progress-list is-hidden" aria-label="Progress"></ol>
+      <div class="button-row">
+        <button class="button load-button" type="button" disabled>Load dataset</button>
+        <button class="button cancel-button is-hidden" type="button">Cancel</button>
+      </div>
+    </div>
+  </dialog>
 
   <script type="module" src="src/main.js"></script>
 </body>

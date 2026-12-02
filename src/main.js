@@ -5,12 +5,18 @@
 // declared in src/algorithms.js. This file turns those entries into a page
 // and knows nothing about any particular algorithm.
 //
+// What the tabs work on: one Dataset (src/dataset.js), `currentDataset`. It
+// starts as the built-in PBMC3k cells. Every tab's worker gets its 'data'
+// message from it, and the colors, the legend and the tooltip come from its
+// active label column. setDataset() swaps it for another one: every tab is
+// then reset and is sent the new data the next time it is opened.
+//
 // How the tabs share the page
 //   - One WebGL renderer and one canvas. Each tab keeps its last frame, its
 //     camera (pan and zoom), its readouts and its controls; showing a tab
 //     re-uploads its positions and colors (about 50 KB), so a switch is instant.
 //   - One Worker per tab, created the first time the tab is opened and sent
-//     only the data files its registry entry lists in `needs`. Leaving a tab
+//     only the parts of the dataset its registry entry lists in `needs`. Leaving a tab
 //     sends its worker 'pause'; coming back sends 'resume'. So only the tab on
 //     screen uses the CPU, and a tab you return to carries on where it stopped.
 //   - The URL hash is the tab's id (index.html#t-sne), so a tab can be linked
@@ -36,14 +42,18 @@
 //
 // How this file treats looks: all styling is in style.css. This file only
 // adds and removes classes, with one exception for values that are data
-// rather than design. Each legend swatch's color (from data/meta.json) and
+// rather than design. Each legend swatch's color (from the dataset) and
 // the tooltip's position (from the mouse) are handed to CSS as custom
 // properties: --swatch-color, --tooltip-x, --tooltip-y.
 
 import { createRenderer, STYLE } from './renderer.js';
 import { createKlChart } from './klChart.js';
-import { ALGORITHMS, SHARED_PHASES } from './algorithms.js';
-import { load } from './data.js';
+import { ALGORITHMS, SHARED_PHASES, unmetRequirement } from './algorithms.js';
+import {
+  builtinDataset, checkDataset, capabilities, ensureCounts, dataMessage,
+  labelColors, setActiveLabel as chooseLabel, activeColumn, cellText, describeDataset,
+} from './dataset.js';
+import { datasetShape, sliderLimit, limitSettings, scoringK, memoryBudget, memoryProblem } from './limits.js';
 import { createCompare } from './compare.js';
 
 /**********************************************
@@ -56,11 +66,21 @@ const RESTART_DELAY_MS = 300;   // wait this long after the last slider movement
 const BLANK = '–';              // a readout with nothing to show yet
 const NO_POINTS = new Float32Array(0);   // what the plot shows for a tab that has no frame yet
 
+// The buttons of the dataset bar, left to right. `showFor` says for which
+// datasets a button is there; `run` is what pressing it does.
+const DATASET_ACTIONS = [
+  { id: 'upload', label: 'Use your own data', showFor: () => true, run: openUpload },
+  { id: 'builtin', label: 'Back to PBMC3k', showFor: (ds) => ds.source !== 'builtin', run: backToBuiltin },
+];
+
+// The "Color by" option that is not a label column: every cell the same color.
+const NO_LABEL_OPTION = { value: -1, text: 'One color (no labels)' };
+
 // The one tab that is not an algorithm. Its id is its URL hash, like theirs.
 const COMPARE = {
   id: 'compare',
   label: 'Compare',
-  intro: 'The latest finished picture from each tab, side by side. Every picture is scored the same way, against the same 50 numbers per cell, so the rows of the table can be compared. Hover a cell to find it in every picture.',
+  intro: 'The latest finished picture from each tab, side by side. Every picture is scored the same way, against the same numbers per cell, so the rows of the table can be compared. Hover a cell to find it in every picture.',
 };
 
 /**********************************************
@@ -68,7 +88,11 @@ const COMPARE = {
  **********************************************/
 
 const dom = {
+  datasetTitle: document.querySelector('.dataset-title'),
+  datasetDetail: document.querySelector('.dataset-detail'),
+  datasetActions: document.querySelector('.dataset-actions'),
   tabBar: document.querySelector('.tab-bar'),
+  tabNote: document.querySelector('.tab-note'),
   tabPanel: document.querySelector('.tab-panel'),
   intro: document.querySelector('.page-intro'),
   layout: document.querySelector('.layout'),
@@ -78,6 +102,9 @@ const dom = {
   compareLegendList: document.querySelector('.compare-legend-list'),
   rampLegend: document.querySelector('.ramp-legend'),
   metricsBody: document.querySelector('.metrics-body'),
+  metricsCaption: document.querySelector('.metrics-caption'),
+  scoringK: document.querySelectorAll('.scoring-k'),     // every place the Compare tab prints the scores' neighborhood size
+  plotHintWhat: document.querySelector('.plot-hint-what'),
   canvas: document.querySelector('.plot-canvas'),
   errorBanner: document.querySelector('.error-banner'),
   statusText: document.querySelector('.status-text'),
@@ -89,10 +116,41 @@ const dom = {
   toggleList: document.querySelector('.toggle-list'),
   pauseButton: document.querySelector('.pause-button'),
   restartButton: document.querySelector('.restart-button'),
+  legendTitle: document.querySelector('.legend-title'),
   legendList: document.querySelector('.legend-list'),
+  colorBy: document.querySelector('.color-by'),
+  colorBySelect: document.querySelector('.color-by-select'),
+  datasetNotes: document.querySelector('.dataset-notes'),
+  datasetNotesList: document.querySelector('.dataset-notes-list'),
   legendRing: document.querySelector('.legend-ring'),
   legendRingText: document.querySelector('.legend-ring-text'),
   tooltip: document.querySelector('.tooltip'),
+  // The upload dialog's elements, handed to src/upload.js as they are.
+  upload: {
+    dialog: document.querySelector('.upload-dialog'),
+    closeButton: document.querySelector('.upload-close'),
+    dropZone: document.querySelector('.drop-zone'),
+    fileInput: document.querySelector('.file-input'),
+    folderInput: document.querySelector('.folder-input'),
+    sampleButton: document.querySelector('.sample-button'),
+    sampleList: document.querySelector('.sample-list'),
+    recognized: document.querySelector('.recognized-list'),
+    problems: document.querySelector('.upload-problems'),
+    previewSection: document.querySelector('.upload-preview'),
+    previewSummary: document.querySelector('.preview-summary'),
+    tableControls: document.querySelector('.table-controls'),
+    previewTable: document.querySelector('.preview-table'),
+    roleList: document.querySelector('.role-list'),
+    labelSection: document.querySelector('.upload-labels'),
+    labelChoices: document.querySelector('.label-choices'),
+    sizeSection: document.querySelector('.upload-size'),
+    sizeText: document.querySelector('.size-text'),
+    sizeControls: document.querySelector('.size-controls'),
+    error: document.querySelector('.upload-error'),
+    progressList: document.querySelector('.progress-list'),
+    loadButton: document.querySelector('.load-button'),
+    cancelButton: document.querySelector('.cancel-button'),
+  },
 };
 
 /**********************************************
@@ -100,21 +158,25 @@ const dom = {
  **********************************************/
 
 let renderer = null;
-let meta = null;              // contents of data/meta.json, once it has loaded
-let cellColors = null;        // Float32Array(3N): r, g, b of every cell's cell type
+let currentDataset = null;    // the Dataset (src/dataset.js) every tab works on; null until PBMC3k has loaded
+let cellColors = null;        // Float32Array(3N): r, g, b of every cell, from the dataset's active label column
 let active = null;            // the algorithm tab on screen, or null while the Compare tab is
 const tabs = new Map();       // algorithm id -> that tab's state, in registry order
 const tabButtons = [];        // every button of the tab bar, left to right (the algorithms', then Compare's)
 let compare = null;           // the Compare view (src/compare.js)
 let compareButton = null;     // its button in the tab bar
 let comparing = false;        // is the Compare tab on screen?
+let upload = null;            // the upload panel (src/upload.js), made the first time it is opened
+const datasetButtons = new Map();   // id of a DATASET_ACTIONS entry -> its button
 
 // Everything one tab remembers while another is on screen.
 function newTab(config) {
   return {
     config,                   // its entry in src/algorithms.js
     button: null,             // its button in the tab bar
-    opened: false,            // shown at least once? From then on its controls, data and worker exist
+    opened: false,            // shown at least once? From then on its controls exist
+    connected: false,         // has it asked for the current dataset's data? (false again after setDataset)
+    unavailable: null,        // why the current dataset cannot run this tab (a sentence), or null
     worker: null,
     broken: false,            // the worker threw an uncaught error: Restart replaces it
     dataMessage: null,        // the 'data' message its worker is sent (kept for a replacement worker)
@@ -130,7 +192,7 @@ function newTab(config) {
     view: null,               // the camera when the tab was last on screen (renderer.getView())
     chart: null,              // its line chart (src/klChart.js), if the entry has one
     chartBacklog: [],         // chart points that arrived while the tab was hidden
-    sliders: {},              // id -> { input, output, autoBox, hints, hint } for the generated controls
+    sliders: {},              // id -> { input, output, autoBox, hints, hint, config, limitNote, wanted } for the generated controls
     choices: {},              // id -> the radio inputs of a generated choice, one per option
     toggles: {},              // id -> the checkbox of a generated toggle
     sliderRows: [],           // the generated DOM, swapped into the panels when the tab is shown.
@@ -160,6 +222,7 @@ async function init() {
   new ResizeObserver(() => renderer.resize()).observe(dom.canvas);   // layout changes without a window resize
   new ResizeObserver(resizeChart).observe(dom.chart);
 
+  buildDatasetBar();
   buildTabBar();
   compare = createCompare({
     view: dom.compareView,
@@ -178,7 +241,20 @@ async function init() {
   });
 
   window.addEventListener('hashchange', () => activate(tabFromHash()));
-  activate(tabFromHash());
+  const first = tabFromHash();
+  activate(first);                                   // the tab's controls appear at once, before any download
+
+  // PBMC3k. Its counts wait until the ZIFA tab is opened, unless that is the
+  // tab the visitor landed on: then they are fetched side by side with the rest.
+  const landedOnCounts = first !== COMPARE && (first.config.requires || []).includes('counts');
+  try {
+    const builtin = await builtinDataset({ withCounts: landedOnCounts });
+    if (currentDataset === null) setDataset(builtin);   // unless the visitor's own data arrived first
+  } catch (error) {
+    if (currentDataset !== null) return;                 // their data is on screen: PBMC3k not loading does not matter
+    for (const tab of tabs.values()) fail(tab, error);   // no data: no tab can run, and each one says why
+    if (comparing) refreshCompare();
+  }
 }
 
 
@@ -230,7 +306,12 @@ function tabButton({ id, label }, open) {
   // init), so a click, a link and the back button all take the same path.
   // open() is called as well for the one case that changes no hash: the
   // first tab clicked while the URL has no hash yet still equals itself.
-  button.addEventListener('click', () => { location.hash = id; open(); });
+  // A tab the current dataset cannot run (aria-disabled) does nothing.
+  button.addEventListener('click', () => {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    location.hash = id;
+    open();
+  });
   tabButtons.push(button);
   dom.tabBar.append(button);
   return button;
@@ -246,17 +327,25 @@ function selectTabButton(selected) {
 }
 
 // The tab the URL names (an algorithm's state, or COMPARE), or the first tab
-// when the hash is empty or unknown.
+// when the hash is empty, unknown, or names a tab the current dataset cannot run.
 function tabFromHash() {
   const id = location.hash.slice(1);
   if (id === COMPARE.id) return COMPARE;
-  return tabs.get(id) || tabs.values().next().value;
+  const named = tabs.get(id);
+  return named && !named.unavailable ? named : firstAvailableTab();
+}
+
+// The first tab the current dataset can run. (There always is one: t-SNE
+// asks for nothing a dataset could lack.)
+function firstAvailableTab() {
+  for (const tab of tabs.values()) if (!tab.unavailable) return tab;
+  return tabs.values().next().value;
 }
 
 // Put a tab on screen. The tab that was there is paused and remembered.
 function activate(tab) {
   if (tab === COMPARE) { showCompare(); return; }
-  if (tab === active) return;
+  if (tab === active || tab.unavailable) return;
   if (comparing) {
     comparing = false;                               // coming back from the Compare tab:
     compare.hide();                                  // its view goes, the one-plot layout returns
@@ -267,14 +356,14 @@ function activate(tab) {
   }
   active = tab;
 
-  const firstTime = !tab.opened;
-  if (firstTime) {
+  if (!tab.opened) {
     tab.opened = true;
     buildControls(tab);                              // before any download, so the controls appear at once
     buildReadouts(tab);
   }
+  applyLimits(tab);                                  // sliders stop where this dataset's size says they must
   show(tab);
-  if (firstTime) connect(tab);
+  if (!tab.connected) connect(tab);                  // its first time with this dataset
   else comeBack(tab);
 }
 
@@ -326,10 +415,13 @@ function refreshCompare() {
       // What a panel without a finished picture says, and what its button offers.
       let message = 'Not run yet.';
       let action = `Run ${label}`;
-      if (tab.error) {
+      if (tab.unavailable) {
+        message = tab.unavailable;                   // this dataset cannot run it: say why, offer no button
+        action = '';
+      } else if (tab.error) {
         message = `Stopped by an error: ${tab.error}`;
         action = `Open ${label}`;
-      } else if (tab.opened) {
+      } else if (tab.connected) {
         message = 'Its run is paused part-way. Open the tab to let it finish.';
         action = `Open ${label}`;
       }
@@ -352,47 +444,24 @@ function captureResult(tab) {
   if (comparing) refreshCompare();                   // a run that ended just after its tab was left
 }
 
-// First time a tab is opened: download what it needs (and only that), start
-// its worker and hand it the data.
+// A tab is opened for the first time with the current dataset: get the parts
+// of the dataset it needs (and only those), and hand them to its worker.
 async function connect(tab) {
+  const ds = currentDataset;
+  if (!ds) return;                                   // PBMC3k is still downloading: setDataset() connects the tab on screen
+  tab.connected = true;                              // now, not after the await: leaving and returning must not connect twice
   try {
-    // meta.json is the page's own (legend, colors, tooltip), so every tab
-    // waits for it. load() caches: only the first tab opened downloads it.
-    const [loadedMeta, ...files] = await Promise.all([load('meta'), ...tab.config.needs.map(load)]);
-    useMeta(loadedMeta);
-    tab.dataMessage = dataMessage(tab.config.needs, files);
-    startWorker(tab);
+    // Only the built-in dataset has anything left to download here: its
+    // counts, the first time a tab that needs them is opened.
+    if (tab.config.needs.some((name) => name !== 'pca50')) await ensureCounts(ds);
+    if (ds !== currentDataset) return;               // replaced while that download ran: this tab starts over when next opened
+    tab.dataMessage = dataMessage(ds, tab.config.needs);
+    if (tab.worker) tab.worker.postMessage(tab.dataMessage);   // a worker from an earlier dataset: new data resets it
+    else startWorker(tab);
     start(tab);                                      // waits by itself if the user has moved to another tab
   } catch (error) {
-    fail(tab, error);
+    if (ds === currentDataset) fail(tab, error);
   }
-}
-
-// The first data to arrive brings the cell types: colors for the plot and
-// names for the legend and the tooltip. Later calls do nothing.
-function useMeta(loadedMeta) {
-  if (meta) return;
-  meta = loadedMeta;
-  cellColors = pointColors(meta);
-  renderer.setColors(cellColors);
-  buildLegend(meta);
-}
-
-// The 'data' message for a worker. 'pca50' travels as { n, d, values }, the
-// layout src/worker.js has always taken; any other data set travels under its
-// own name (for example message.counts2000).
-function dataMessage(needs, files) {
-  const message = { type: 'data', n: meta.n, d: meta.d };
-  needs.forEach((name, at) => {
-    if (name !== 'pca50') {
-      message[name] = files[at];
-    } else if (files[at].length !== meta.n * meta.d) {
-      throw new Error(`data/pca50.bin holds ${files[at].length} numbers, but meta.json says ${meta.n} x ${meta.d}.`);
-    } else {
-      message.values = files[at];
-    }
-  });
-  return message;
 }
 
 function startWorker(tab) {
@@ -407,6 +476,177 @@ function startWorker(tab) {
   // sent the same arrays. Each worker gets its own clone (0.5 MB for pca50).
   tab.worker.postMessage(tab.dataMessage);
   if (tab === active) showStatus(tab);               // the Restart button can be used from here on
+}
+
+
+/**********************************************
+ *                The dataset                 *
+ **********************************************/
+
+// Make `ds` the dataset every tab works on. Every tab forgets what it had
+// (run, picture, readouts, camera) and gets the new data the next time it is
+// opened; the tab on screen gets it now. The Compare tab starts empty.
+function setDataset(ds) {
+  checkDataset(ds);                                  // throws a readable Error before anything is changed
+  const replacing = currentDataset !== null;
+  currentDataset = ds;
+  if (replacing) for (const tab of tabs.values()) resetTab(tab);
+  for (const tab of tabs.values()) applyLimits(tab);
+  showDataset();
+  showAvailability();
+  showLabels();
+
+  if (comparing) return;                             // showLabels() has redrawn the Compare tab, now empty
+  if (active && active.unavailable) {
+    // The tab on screen cannot run on this dataset: move to the first that can.
+    const tab = firstAvailableTab();
+    active = null;                                   // nothing to pause or remember: resetTab() did that
+    location.hash = tab.config.id;
+    activate(tab);
+  } else if (active) {
+    if (replacing) show(active);                     // empty plot, blank readouts, "Loading data..."
+    connect(active);
+  }
+}
+
+// Put one tab back to how it was before it was ever opened with data, keeping
+// its controls and their values. Its worker is kept too (unless it had
+// failed): the next 'data' message makes it drop what it holds.
+function resetTab(tab) {
+  clearTimeout(tab.restartTimer);
+  tab.restartTimer = null;
+  if (tab.worker && tab.broken) {
+    tab.worker.terminate();                          // may be in any state: the next connect() builds a fresh one
+    tab.worker = null;
+    tab.broken = false;
+  } else if (tab.worker) {
+    tab.worker.postMessage({ type: 'stop' });        // its run, if any, ends at the next checkpoint
+  }
+  tab.runId += 1;                                    // whatever that run still sends is ignored (onWorkerMessage)
+  tab.connected = false;
+  tab.dataMessage = null;
+  tab.phase = 'idle';
+  tab.statusText = 'Loading data...';
+  tab.note = null;
+  tab.error = null;
+  tab.positions = null;
+  tab.colors = null;
+  tab.styles = null;
+  tab.view = null;
+  tab.chart = null;                                  // showChart() makes an empty one when the tab is next shown
+  tab.chartBacklog.length = 0;
+  for (const value of Object.values(tab.readoutValues)) value.textContent = BLANK;
+  tab.startWhenShown = false;
+  tab.resumeWhenShown = false;
+  tab.clockStart = null;
+  tab.elapsedMs = 0;
+  tab.lastMetrics = null;
+  tab.lastPreservation = null;
+  tab.result = null;                                 // the Compare tab has nothing of this tab's to show
+}
+
+// Which tabs can the current dataset run? One that cannot stays in the tab
+// bar, marked disabled, and the line under the bar says why.
+function showAvailability() {
+  const has = capabilities(currentDataset);
+  const reasons = [];
+  for (const tab of tabs.values()) {
+    tab.unavailable = unmetRequirement(tab.config, has);
+    if (tab.unavailable) {
+      reasons.push(tab.unavailable);
+      tab.button.setAttribute('aria-disabled', 'true');             // still focusable, so the reason can be reached and read out
+      tab.button.setAttribute('aria-describedby', dom.tabNote.id);
+    } else {
+      tab.button.removeAttribute('aria-disabled');
+      tab.button.removeAttribute('aria-describedby');
+    }
+  }
+  dom.tabNote.textContent = reasons.join(' ');
+  dom.tabNote.classList.toggle('is-hidden', reasons.length === 0);
+}
+
+// Color the cells by the dataset's active label column, everywhere: the plot,
+// the legends, and the Compare tab's panels.
+function showLabels() {
+  cellColors = labelColors(currentDataset);
+  buildLegend(currentDataset);
+  if (comparing) {
+    refreshCompare();
+  } else if (active) {
+    renderer.setColors(active.colors || cellColors);
+    renderer.draw();
+  }
+}
+
+// Color the cells by another label column of the current dataset (-1: by
+// none). Only colors change: no tab runs again.
+function setActiveLabel(index) {
+  chooseLabel(currentDataset, index);                // throws if there is no such column
+  dom.colorBySelect.value = String(index);
+  showLabels();
+  if (active) dom.canvas.setAttribute('aria-label', plotLabel(active));
+}
+
+// One button per entry of DATASET_ACTIONS. Which of them are visible is
+// decided by showDataset(), once there is a dataset to ask.
+function buildDatasetBar() {
+  for (const action of DATASET_ACTIONS) {
+    const button = element('button', 'button dataset-action', action.label);
+    button.type = 'button';
+    button.addEventListener('click', () => action.run().catch(showPageError));
+    if (!action.showFor({ source: 'builtin' })) button.classList.add('is-hidden');   // until data says otherwise: PBMC3k
+    datasetButtons.set(action.id, button);
+    dom.datasetActions.append(button);
+  }
+  dom.colorBySelect.addEventListener('change', () => setActiveLabel(Number(dom.colorBySelect.value)));
+}
+
+// Everything on the page that names or describes the current dataset: the
+// dataset bar, the "Color by" choice and the "About this dataset" box.
+function showDataset() {
+  const ds = currentDataset;
+  const { title, detail } = describeDataset(ds);
+  dom.datasetTitle.textContent = title;
+  dom.datasetDetail.textContent = detail;
+  for (const action of DATASET_ACTIONS) datasetButtons.get(action.id).classList.toggle('is-hidden', !action.showFor(ds));
+
+  // "Color by": every label column, and "one color". The built-in data has
+  // one column and no choice to make, so it has no such control.
+  const uploaded = ds.source !== 'builtin';
+  dom.colorBy.classList.toggle('is-hidden', !uploaded);
+  dom.colorBySelect.replaceChildren(
+    ...ds.labelColumns.map((column, index) => new Option(column.name, String(index))),
+    new Option(NO_LABEL_OPTION.text, String(NO_LABEL_OPTION.value)),
+  );
+  dom.colorBySelect.value = String(ds.activeLabel);
+
+  // The Compare tab: whose scores these are, and over how many neighbors.
+  dom.metricsCaption.textContent = `Scores of the pictures above, for ${title} ${detail}`;
+  const k = scoringK(ds.n);
+  for (const node of dom.scoringK) node.textContent = String(k);
+  // What hovering a dot shows (cellText in src/dataset.js).
+  dom.plotHintWhat.textContent = uploaded ? (ds.cellIds ? 'its name and label' : 'its label') : 'its cell type';
+
+  // What was done to the data on its way in.
+  dom.datasetNotes.classList.toggle('is-hidden', ds.notes.length === 0);
+  dom.datasetNotes.open = false;
+  dom.datasetNotesList.replaceChildren(...ds.notes.map((note) => element('li', 'dataset-note', note)));
+}
+
+// "Use your own data": open the upload panel. Its code (the parsers, the
+// preview, the form) is only downloaded now, the first time it is wanted.
+async function openUpload() {
+  if (!upload) {
+    const { createUpload } = await import('./upload.js');
+    upload = createUpload(dom.upload, { onDataset: setDataset, deviceMemory: navigator.deviceMemory });
+  }
+  upload.open();
+}
+
+// "Back to PBMC3k". Its files are already in memory (src/data.js caches
+// them), so this is immediate unless they never loaded.
+async function backToBuiltin() {
+  setDataset(await builtinDataset());
 }
 
 
@@ -428,7 +668,11 @@ function start(tab) {
   tab.startWhenShown = false;
   tab.resumeWhenShown = false;
   tab.runId += 1;
-  tab.options = { ...tab.config.settings, ...sliderValues(tab), ...choiceValues(tab), ...toggleValues(tab) };
+  const shape = datasetShape(currentDataset);
+  tab.options = { ...limitSettings(tab.config, shape), ...sliderValues(tab), ...choiceValues(tab), ...toggleValues(tab) };
+  // Refuse a run that would not fit in memory, before it takes the tab down.
+  const tooLarge = memoryProblem(tab.config, shape, tab.options, memoryBudget(navigator.deviceMemory));
+  if (tooLarge) { fail(tab, new Error(tooLarge)); return; }
   // Until the worker reports its first phase the run counts as running, so
   // that leaving the tab in that moment still pauses it.
   tab.phase = 'starting';
@@ -541,7 +785,11 @@ function buildSliders(tab) {
     const input = element('input', 'slider-input');
     Object.assign(input, { id: inputId, type: 'range', min: config.min, max: config.max, step: config.step });
     input.value = config.default;     // after min and max, or the browser clamps it to 0..100
-    input.addEventListener('input', () => { showSliderValue(tab, config.id); restartSoon(tab); });
+    input.addEventListener('input', () => {
+      tab.sliders[config.id].wanted = Number(input.value);     // what the visitor chose, kept if a small dataset forces less
+      showSliderValue(tab, config.id);
+      restartSoon(tab);
+    });
 
     const header = element('div', 'slider-header');
     header.append(label, output);
@@ -556,6 +804,16 @@ function buildSliders(tab) {
       row.append(hint);
     }
 
+    // A slider whose range depends on the data gets a line that says so
+    // when the data cuts it short ("max 9 for 30 cells"); see applyLimits.
+    let limitNote = null;
+    if (config.limit) {
+      limitNote = element('p', 'slider-hint slider-limit is-hidden');
+      limitNote.id = `${inputId}-limit`;
+      input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), limitNote.id].filter(Boolean).join(' '));
+      row.append(limitNote);
+    }
+
     let autoBox = null;
     if (config.auto) {
       autoBox = element('input', 'slider-auto-input');
@@ -566,9 +824,26 @@ function buildSliders(tab) {
       row.append(autoLabel);
     }
 
-    tab.sliders[config.id] = { input, output, autoBox, hints: config.hints, hint };
+    tab.sliders[config.id] = { input, output, autoBox, hints: config.hints, hint, config, limitNote, wanted: config.default };
     tab.sliderRows.push(row);
     showSliderValue(tab, config.id);
+  }
+}
+
+// Stop each data-dependent slider of a tab where the current dataset says it
+// must (sliderLimit in src/limits.js), and say so under it. The value the
+// visitor chose is remembered and comes back with a dataset that allows it.
+function applyLimits(tab) {
+  if (!currentDataset || !tab.opened) return;
+  const shape = datasetShape(currentDataset);
+  for (const [id, slider] of Object.entries(tab.sliders)) {
+    if (!slider.limitNote) continue;
+    const { max, clamped, text } = sliderLimit(slider.config, shape);
+    slider.input.max = max;
+    slider.input.value = Math.min(slider.wanted, max);
+    slider.limitNote.textContent = text;
+    slider.limitNote.classList.toggle('is-hidden', !clamped);
+    showSliderValue(tab, id);
   }
 }
 
@@ -747,8 +1022,8 @@ function resizeChart() {
 // Fill every panel from one tab: its registry entry and its remembered state.
 function show(tab) {
   selectTabButton(tab.button);
-  dom.intro.textContent = tab.config.intro;
-  dom.canvas.setAttribute('aria-label', `Animated ${tab.config.label} plot of the cells, colored by cell type`);
+  dom.intro.textContent = introFor(tab);
+  dom.canvas.setAttribute('aria-label', plotLabel(tab));
 
   dom.readouts.replaceChildren(...tab.readoutRows);
   dom.sliderList.replaceChildren(...tab.sliderRows);
@@ -820,21 +1095,33 @@ function showPageError(error) {
   dom.statusText.textContent = 'Stopped by an error';
 }
 
-// r, g, b (0..1) for every cell, looked up from its label's "#rrggbb" color.
-function pointColors({ n, labels, colors }) {
-  const palette = colors.map((hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255));
-  const rgb = new Float32Array(3 * n);
-  for (let i = 0; i < n; i++) rgb.set(palette[labels[i]], 3 * i);
-  return rgb;
+// The tab's intro: the registry's text, or its wording for any data when the
+// data is not the built-in set the text was written about.
+function introFor(tab) {
+  const uploaded = currentDataset !== null && currentDataset.source !== 'builtin';
+  return uploaded && tab.config.introAny ? tab.config.introAny : tab.config.intro;
 }
 
-// The cell types and their colors, in the legend of the one-plot layout and
-// in the Compare tab's.
-function buildLegend({ labelNames, colors }) {
+// What a screen reader says the plot is.
+function plotLabel(tab) {
+  const column = currentDataset ? activeColumn(currentDataset) : null;
+  let by = 'colored by cell type';                   // the built-in data, and before any data has arrived
+  if (currentDataset && currentDataset.source !== 'builtin') by = column ? `colored by ${column.name}` : 'all in one color';
+  return `Animated ${tab.config.label} plot of the cells, ${by}`;
+}
+
+// The categories of the active label column and their colors, in the legend
+// of the one-plot layout and in the Compare tab's. A dataset colored by no
+// label column has an empty legend.
+function buildLegend(ds) {
+  const column = activeColumn(ds);
+  const title = column ? column.name : 'No labels';
+  dom.legendTitle.textContent = title;               // the heading of the one-plot legend
+  dom.compareLegendList.setAttribute('aria-label', title);   // the Compare tab's legend has no heading: it is named this way
   for (const list of [dom.legendList, dom.compareLegendList]) {
-    list.replaceChildren(...labelNames.map((name, code) => {
+    list.replaceChildren(...(column ? column.categories : []).map((name, code) => {
       const item = element('li', 'legend-item');
-      item.style.setProperty('--swatch-color', colors[code]);    // data, not design (see the top of this file)
+      item.style.setProperty('--swatch-color', column.colors[code]);   // data, not design (see the top of this file)
       item.append(element('span', 'legend-swatch'), element('span', 'legend-name', name));
       return item;
     }));
@@ -853,12 +1140,12 @@ function showLegendRing(tab) {
 // null) and where the mouse is. `detail` is an optional second fact about the
 // cell (the Compare tab adds one).
 function showTooltip(index, clientX, clientY, detail = '') {
-  if (index === null || !meta) {
+  if (index === null || !currentDataset || index >= currentDataset.n) {
     dom.tooltip.classList.add('is-hidden');
     return;
   }
-  const cellType = meta.labelNames[meta.labels[index]];
-  dom.tooltip.textContent = detail ? `${cellType}: ${detail}` : cellType;
+  const cell = cellText(currentDataset, index);      // its category and, for data that has them, its name
+  dom.tooltip.textContent = detail ? `${cell}: ${detail}` : cell;
   dom.tooltip.style.setProperty('--tooltip-x', `${clientX}px`);
   dom.tooltip.style.setProperty('--tooltip-y', `${clientY}px`);
   dom.tooltip.classList.toggle('is-flipped', clientX > window.innerWidth / 2);   // keep it inside the window

@@ -1,0 +1,279 @@
+// End-to-end tests of "Use your own data": the real page in Chromium, the
+// real files of test/fixtures, a real Web Worker doing the work.
+//
+//   npm run e2e
+//
+// Each test starts on the Compare tab, where nothing computes, so that the
+// built-in data's t-SNE run does not compete with what the test is about.
+//
+// Six functions of this project are marked (YOU WRITE) for its author, and
+// the page runs without them through documented fallbacks. These tests pass
+// whether or not they are written: where a fallback changes what the page
+// shows (the UMAP tab cannot run without smoothKnnDist), the test checks
+// that the page SAYS so, and notes it in the report.
+
+import { test, expect } from '@playwright/test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const FIXTURES = join(ROOT, 'test/fixtures');
+const TEN_X = ['matrix.mtx.gz', 'features.tsv.gz', 'barcodes.tsv.gz', 'metadata.csv'].map((name) => join(FIXTURES, 'tiny_10x', name));
+const COUNTS_CSV = join(FIXTURES, 'tiny_counts.csv');
+const NUMERIC_CSV = join(FIXTURES, 'tiny_numeric.csv');
+
+// The scvis tab imports TensorFlow.js from this address. The tests answer it
+// from node_modules, so that they need no network.
+const TF_CDN = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.fesm.min.js';
+const TF_LOCAL = join(ROOT, 'node_modules/@tensorflow/tfjs/dist/tf.fesm.min.js');
+
+const RUN_TIMEOUT = 5 * 60 * 1000;        // a whole run of a tab, on a slow machine
+
+// What the browser console reported as an error during a test.
+let consoleErrors = [];
+
+test.beforeEach(async ({ context, page }) => {
+  consoleErrors = [];
+  page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  page.on('pageerror', (error) => consoleErrors.push(error.message));
+  // Every request to the CDN: TensorFlow.js from disk, anything else refused.
+  await context.route('https://cdn.jsdelivr.net/**', (route) => {
+    if (route.request().url() !== TF_CDN) return route.abort();
+    return route.fulfill({ path: TF_LOCAL, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' } });
+  });
+  await page.goto('./#compare');
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
+});
+
+test.afterEach(() => {
+  // A missing favicon is the one "error" the page is known to log.
+  expect(consoleErrors.filter((text) => !/favicon|Failed to load resource/.test(text))).toEqual([]);
+});
+
+/**********************************************
+ *                  Helpers                   *
+ **********************************************/
+
+const dialog = (page) => page.getByRole('dialog', { name: 'Use your own data' });
+
+// Open the upload dialog and choose files; resolves once the page has looked at them.
+async function chooseFiles(page, paths) {
+  if (!(await dialog(page).isVisible())) await page.getByRole('button', { name: 'Use your own data' }).click();
+  await expect(dialog(page)).toBeVisible();
+  await dialog(page).locator('.file-input').setInputFiles(paths);
+  await expect(dialog(page).locator('.recognized-item').first()).not.toHaveText('Looking at the files...');
+}
+
+// Press "Load dataset" and wait until the dialog has closed on the loaded data.
+async function load(page) {
+  await dialog(page).getByRole('button', { name: 'Load dataset' }).click();
+  await expect(dialog(page)).toBeHidden({ timeout: RUN_TIMEOUT });
+}
+
+// Open a tab and wait for its run to end. Returns the status text.
+async function runTab(page, name) {
+  await page.getByRole('tab', { name, exact: true }).click();
+  const status = page.locator('.status-text');
+  await expect(status).toHaveText(/^(Done|Stopped by an error)$/, { timeout: RUN_TIMEOUT });
+  return status.textContent();
+}
+
+// The value of one readout of the status panel ("Trustworthiness" -> "0.898 (k = 10)").
+const readout = (page, label) => page.locator('.readout', { has: page.locator('dt', { hasText: new RegExp(`^${label}$`) }) }).locator('dd');
+
+// The page must never scroll sideways.
+async function expectNoSidewaysScroll(page) {
+  const { scroll, client } = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+  expect(scroll, 'the page is wider than the window').toBeLessThanOrEqual(client);
+  if (await dialog(page).isVisible()) {
+    const inside = await dialog(page).evaluate((node) => ({ scroll: node.scrollWidth, client: node.clientWidth }));
+    expect(inside.scroll, 'the dialog is wider than itself').toBeLessThanOrEqual(inside.client);
+  }
+}
+
+// A table of `lines` cells in three groups, written to the test's own folder.
+function writeTable(testInfo, name, lines, badLine = -1) {
+  let seed = 11;
+  const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };   // seeded: the same file every run
+  const rows = ['cell,x,y,z,group'];
+  for (let i = 0; i < lines; i++) {
+    const values = [0, 1, 2].map((j) => ((j === i % 3 ? 8 : 0) + random() - 0.5).toFixed(3));
+    if (i === badLine) values[0] = 'oops';
+    rows.push(`cell_number_${i},${values.join(',')},g${i % 3}`);
+  }
+  const path = testInfo.outputPath(name);
+  writeFileSync(path, `${rows.join('\n')}\n`);
+  return path;
+}
+
+/**********************************************
+ *                   Tests                    *
+ **********************************************/
+
+test('1. a counts CSV: pick cell_type, run t-SNE, see a score and the CSV\'s categories in the legend', async ({ page }) => {
+  await chooseFiles(page, COUNTS_CSV);
+  await expect(dialog(page).locator('.recognized-item')).toHaveText(['tiny_counts.csv: a table with 502 columns']);
+  await expect(dialog(page).locator('.upload-privacy')).toHaveText('Your files are read in this browser tab only. Nothing is uploaded.');
+  await dialog(page).getByRole('radio', { name: 'cell_type' }).check();
+  await expect(dialog(page).locator('.size-text')).toContainText('under the 5,000 cap, all kept');
+  await load(page);
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: tiny_counts (300 cells, your data)');
+
+  expect(await runTab(page, 't-SNE')).toBe('Done');
+  await expect(readout(page, 'Iteration')).toHaveText('1000 / 1000');
+  await expect(readout(page, 'Trustworthiness')).toHaveText(/^0\.\d{3} \(k = 10\)$/);
+
+  // The legend: the categories of the CSV's last column, nothing more, nothing less.
+  const lines = readFileSync(COUNTS_CSV, 'utf8').trim().split('\n').slice(1);
+  const expected = [...new Set(lines.map((line) => line.split(',').pop()))].sort();
+  await expect(page.locator('.legend-title')).toHaveText('cell_type');
+  const shown = await page.locator('.legend-panel .legend-name').allTextContents();
+  expect(shown.slice().sort()).toEqual(expected);
+});
+
+test('2. a 10x folder with metadata: ZIFA is enabled and runs to the end', async ({ page }) => {
+  await chooseFiles(page, TEN_X);
+  await expect(dialog(page).locator('.recognized-item')).toHaveText([
+    'matrix.mtx.gz: 10x counts',
+    'barcodes.tsv.gz: 300 cells',
+    'features.tsv.gz: 5,200 genes (and 3 other features, left out)',
+    'metadata.csv: will be joined on "barcode" (300 of 300 cells matched)',
+  ]);
+  await expect(dialog(page).getByRole('radio', { name: 'cell_type' })).toBeChecked();
+  await load(page);
+  // 277 of the 300 cells pass the quality filter (scanpy's reference keeps the same 277).
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: 10x data (277 cells, your data)');
+
+  const zifa = page.getByRole('tab', { name: 'ZIFA', exact: true });
+  await expect(zifa).not.toHaveAttribute('aria-disabled', 'true');
+  expect(await runTab(page, 'ZIFA')).toBe('Done');
+  await expect(readout(page, 'Trustworthiness')).toHaveText(/^0\.\d{3} \(k = 10\)$/);
+  await expect(readout(page, 'lambda')).toHaveText(/^\d+\.\d{4}$/);
+});
+
+test('3. a numeric CSV: ZIFA is disabled with its reason; UMAP and scvis run', async ({ page }, testInfo) => {
+  await chooseFiles(page, NUMERIC_CSV);
+  await load(page);
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: tiny_numeric (300 cells, your data)');
+
+  const zifa = page.getByRole('tab', { name: 'ZIFA', exact: true });
+  await expect(zifa).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.locator('.tab-note')).toHaveText('ZIFA needs raw counts: upload a 10x folder or a counts CSV.');
+  await zifa.click({ force: true });                    // pressing it does nothing
+  await expect(page.getByRole('tab', { name: 'Compare' })).toHaveAttribute('aria-selected', 'true');
+
+  // UMAP. Without smoothKnnDist (a function for the author to write) the tab
+  // cannot run, and has to say exactly that.
+  const umap = await runTab(page, 'UMAP');
+  if (umap === 'Stopped by an error') {
+    await expect(page.locator('.error-banner')).toHaveText(/^smoothKnnDist is not implemented yet/);
+    testInfo.annotations.push({ type: 'stub', description: 'UMAP did not run: smoothKnnDist is still a stub, and the tab says so' });
+  } else {
+    await expect(readout(page, 'Epoch')).toHaveText('500 / 500');
+    await expect(readout(page, 'Trustworthiness')).toHaveText(/^0\.\d{3} \(k = 10\)$/);
+  }
+
+  // scvis. Without tsneLossOnBatch it trains as a plain autoencoder, and says so in its note.
+  expect(await runTab(page, 'scvis')).toBe('Done');
+  await expect(readout(page, 'Epoch')).toHaveText('150 / 150');
+  await expect(readout(page, 'Trustworthiness')).toHaveText(/^0\.\d{3} \(k = 10\)$/);
+  await expect(page.locator('.status-note')).toContainText('TensorFlow.js backend:');
+});
+
+test('4. "Color by" recolors without running anything again', async ({ page }) => {
+  await chooseFiles(page, COUNTS_CSV);
+  await load(page);
+  expect(await runTab(page, 't-SNE')).toBe('Done');
+  const before = { iteration: await readout(page, 'Iteration').textContent(), kl: await readout(page, 'KL divergence').textContent(), trust: await readout(page, 'Trustworthiness').textContent() };
+  expect(before.iteration).toBe('1000 / 1000');
+  const picture = await page.locator('.plot-canvas').screenshot();
+
+  const colorBy = page.getByLabel('Color by', { exact: true });
+  await expect(colorBy.locator('option')).toHaveText(['cell_type', 'One color (no labels)']);
+  await colorBy.selectOption({ label: 'One color (no labels)' });
+  await expect(page.locator('.legend-title')).toHaveText('No labels');
+  await expect(page.locator('.legend-panel .legend-item')).toHaveCount(0);
+  await page.waitForTimeout(800);                       // long enough for a restart to have shown itself
+  await expect(page.locator('.status-text')).toHaveText('Done');
+  await expect(readout(page, 'Iteration')).toHaveText(before.iteration);
+  await expect(readout(page, 'KL divergence')).toHaveText(before.kl);
+  await expect(readout(page, 'Trustworthiness')).toHaveText(before.trust);
+  expect(Buffer.compare(await page.locator('.plot-canvas').screenshot(), picture), 'the picture is drawn in other colors').not.toBe(0);
+
+  await colorBy.selectOption({ label: 'cell_type' });
+  await expect(page.locator('.legend-panel .legend-item')).toHaveCount(8);
+  await expect(readout(page, 'Iteration')).toHaveText(before.iteration);
+});
+
+test('5. a 12,000-cell CSV is subsampled to 5,000, and the notes say so', async ({ page }, testInfo) => {
+  await chooseFiles(page, writeTable(testInfo, 'twelve_thousand.csv', 12000));
+  await expect(dialog(page).locator('.size-text')).toHaveText(/^About 1[12],\d{3} cells: will keep 5,000\.$/);
+  await load(page);
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: twelve_thousand (5,000 cells, your data)');
+
+  await page.getByRole('tab', { name: 't-SNE', exact: true }).click();    // the notes are in the one-plot layout
+  await page.getByText('About this dataset').click();
+  const notes = page.locator('.dataset-note');
+  await expect(notes.first()).toHaveText('Read a table: 12,000 cells x 3 columns of numbers (twelve_thousand.csv, a line per cell).');
+  // Stratified by the label column, or uniform with the reason while stratifiedSubsample is a stub.
+  await expect(notes.filter({ hasText: 'Subsampled' })).toHaveText(/^Subsampled 12,000 -> 5,000 cells \(seed 42, (stratified by "group"|uniform: stratifiedSubsample not written yet)\)\.$/);
+});
+
+test('6. a malformed CSV shows its error in place, and loads once the plan is fixed', async ({ page }, testInfo) => {
+  // 4,000 lines; line 3,502 has a word where a number belongs, far past what
+  // the preview reads. (Under the cap on purpose: every line is then parsed.
+  // In a larger file a bad line that falls outside the subsample is never
+  // read, and so never reported.)
+  await chooseFiles(page, writeTable(testInfo, 'broken.csv', 4000, 3500));
+  await dialog(page).getByRole('button', { name: 'Load dataset' }).click();
+  const error = dialog(page).locator('.upload-error');
+  await expect(error).toBeVisible();
+  await expect(error).toHaveAttribute('role', 'alert');
+  await expect(error).toHaveText('broken.csv, line 3,502: "oops" in column "x" is not a number. In the preview, give that column the role "label" or "ignore", or correct the value.');
+  await expect(dialog(page)).toBeVisible();
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
+
+  // What the message suggests: column "x" is no longer read as numbers.
+  await dialog(page).getByLabel('x', { exact: true }).selectOption('ignore');
+  await load(page);
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: broken (4,000 cells, your data)');
+});
+
+test('7. "Back to PBMC3k" restores the built-in data: t-SNE ends at trustworthiness 0.898', async ({ page }) => {
+  await chooseFiles(page, NUMERIC_CSV);
+  await load(page);
+  await expect(page.getByRole('button', { name: 'Back to PBMC3k' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to PBMC3k' }).click();
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
+  await expect(page.getByRole('button', { name: 'Back to PBMC3k' })).toBeHidden();
+  await expect(page.getByRole('tab', { name: 'ZIFA', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
+
+  expect(await runTab(page, 't-SNE')).toBe('Done');
+  await expect(readout(page, 'Trustworthiness')).toHaveText('0.898 (k = 10)');
+  await expect(page.locator('.legend-title')).toHaveText('Cell types');
+  await expect(page.locator('.color-by')).toBeHidden();
+});
+
+test('8. at 375 px the whole upload flow works, with no sideways scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expectNoSidewaysScroll(page);
+  await chooseFiles(page, COUNTS_CSV);
+  await expectNoSidewaysScroll(page);
+  // Every step is on screen, one under the other.
+  for (const title of ['1. Files', '2. Preview', '3. Labels', '4. Size']) await expect(dialog(page).getByRole('heading', { name: title })).toBeVisible();
+  await dialog(page).getByRole('radio', { name: 'No labels: cluster with k-means' }).check();
+  await dialog(page).getByLabel('Number of groups (k)').fill('5');
+  await dialog(page).getByLabel('Number of groups (k)').dispatchEvent('change');
+  await expectNoSidewaysScroll(page);
+  await load(page);
+  await expectNoSidewaysScroll(page);
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: tiny_counts (300 cells, your data)');
+
+  expect(await runTab(page, 't-SNE')).toBe('Done');
+  await expect(page.locator('.legend-title')).toHaveText('k-means (k = 5)');
+  await expect(page.getByLabel('Color by', { exact: true }).locator('option')).toHaveText(['cell_type', 'k-means (k = 5)', 'One color (no labels)']);
+  await expectNoSidewaysScroll(page);
+  await page.getByText('About this dataset').click();
+  await expectNoSidewaysScroll(page);
+});

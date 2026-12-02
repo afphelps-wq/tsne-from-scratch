@@ -174,9 +174,27 @@ test('scoreAndReport stops at the first checkpoint that says the run was cancell
 test('scoreAndReport scores nothing when k is too large for the data', async () => {
   const X = randomMatrix(20, 3, 7);                 // the formula needs k < N / 2 = 10
   const posted = [];
-  const finished = await scoreAndReport(X, new Float64Array(40), { checkpoint: async () => true, post: (m) => posted.push(m) });
+  const finished = await scoreAndReport(X, new Float64Array(40), { checkpoint: async () => true, post: (m) => posted.push(m), k: 10 });
   assert.equal(finished, true);
   assert.deepEqual(posted, []);
+});
+
+test('left to itself, scoreAndReport uses the largest k the data allows, up to 10', async () => {
+  // 20 cells: k = min(10, 20 / 2 - 1) = 9 (scoringK in src/limits.js).
+  const Y = Float64Array.from({ length: 40 }, (_, at) => Math.sin(at));
+  const posted = [];
+  await scoreAndReport(randomMatrix(20, 3, 7), Y, { checkpoint: async () => true, post: (m) => posted.push(m) });
+  assert.deepEqual(posted.map((message) => [message.type, message.k]), [['metrics', 9], ['preservation', 9]]);
+  assert.ok(posted[0].trustworthiness > 0 && posted[0].trustworthiness <= 1);
+  assert.equal(scoreEmbedding(randomMatrix(20, 3, 7), Y).k, 9);
+  // 22 cells and more: the usual 10.
+  const more = [];
+  await scoreAndReport(randomMatrix(22, 3, 7), new Float64Array(44).map((_, at) => Math.cos(at)), { checkpoint: async () => true, post: (m) => more.push(m) });
+  assert.equal(more[0].k, 10);
+  // Three cells: no k is small enough, so nothing is scored.
+  const none = [];
+  assert.equal(await scoreAndReport(randomMatrix(3, 3, 7), new Float64Array(6), { checkpoint: async () => true, post: (m) => none.push(m) }), true);
+  assert.deepEqual(none, []);
 });
 
 

@@ -14,14 +14,30 @@
 //   needs     the data sets the worker is sent, by their names in src/data.js.
 //             They are downloaded the first time the tab is opened, not before.
 //             'pca50' arrives in the worker's 'data' message as { n, d, values };
-//             any other name arrives as a property of that name.
+//             any other name arrives as a property of that name. The names
+//             are those of the built-in files; for any other dataset they
+//             stand for the same parts of it (dataMessage in src/dataset.js).
+//   requires  (optional) what a dataset must have for this tab to run on it:
+//             a list of the names in REQUIREMENTS below. A tab whose
+//             requirement the current dataset does not meet stays in the tab
+//             bar, but cannot be opened, and the page says why.
 //   intro     one plain-language sentence or two, shown above the plot.
+//   introAny  (optional) the same, worded for any data. `intro` may speak of
+//             blood cells and of 50 numbers per cell, which is true of the
+//             built-in data only; with uploaded data the page shows this
+//             instead (or `intro`, if an entry has none because its intro
+//             says nothing about the data).
 //   sliders   one line per slider. `id` is also the name of the option sent to
 //             the worker. A slider marked `auto: true` gets an "Auto" checkbox;
 //             while it is ticked the option is left out, so the algorithm picks
 //             the value itself. `hints` (optional) is the line of text under
 //             the slider, chosen by its value: the last entry whose `from` the
-//             value has reached.
+//             value has reached. `limit` (optional) is for a slider whose
+//             range depends on the data: a function of the data's shape
+//             ({ n, d, genes, nnz }: cells, columns, count columns, count
+//             entries) that returns the largest value the algorithm accepts.
+//             The page then stops the slider there and says so under it
+//             ("max 9 for 30 cells"); see sliderLimit in src/limits.js.
 //   choices   (optional) one entry per either/or choice, drawn as a row of
 //             buttons with one pressed in. `id` is the option's name; `default`
 //             is the value of the option that starts selected.
@@ -31,6 +47,15 @@
 //   settings  fixed options sent with every 'start', before the sliders',
 //             choices' and toggles' values (so a control of the same name
 //             would win).
+//   limits    (optional) for settings that the data can be too small for:
+//             a setting's name -> a function of the data's shape that
+//             returns the largest value it may have. The page sends the
+//             smaller of the two (limitSettings in src/limits.js).
+//   memory    (optional) the algorithm's own large arrays, for the page's
+//             memory guard: a function of the shape and the run's options
+//             that returns { bytes, what } (what = a few words for a
+//             message). The scoring that follows every run is added by
+//             estimateMemory in src/limits.js.
 //   phases    the text shown for each phase the worker reports while a run is
 //             going, in the order they happen. The pause button is enabled
 //             during these. The phases every worker shares ('paused', 'done',
@@ -67,6 +92,11 @@ export const SHARED_PHASES = {
   stopped: 'Stopped',
 };
 
+// Two numbers of the scvis worker that the registry's limits need. They must
+// match src/scvisWorker.js: its HOLD_OUT_FRACTION, and the batchSize setting below.
+const SCVIS_BATCH = 512;
+const SCVIS_HOLD_OUT = 0.1;
+
 export const ALGORITHMS = [
   {
     id: 't-sne',
@@ -74,8 +104,11 @@ export const ALGORITHMS = [
     worker: 'src/worker.js',
     needs: ['pca50'],
     intro: 'Each dot is one blood cell, described by 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.',
+    introAny: 'Each dot is one cell of your data, described by up to 50 numbers. t-SNE moves the dots around in 2D until cells with similar numbers sit close together.',
     sliders: [
-      { id: 'perplexity', label: 'Perplexity', min: 5, max: 50, step: 1, default: 30 },
+      // worker.js requires perplexity < n / 3: each cell needs about three
+      // times the perplexity in neighbors for the search to settle.
+      { id: 'perplexity', label: 'Perplexity', min: 5, max: 50, step: 1, default: 30, limit: ({ n }) => Math.floor((n - 1) / 3) },
       { id: 'learningRate', label: 'Learning rate', min: 10, max: 500, step: 5, default: 55, auto: true },
       {
         id: 'lateExaggeration', label: 'Cluster tightness (exaggeration)', min: 1, max: 30, step: 0.5, default: 1,
@@ -104,6 +137,9 @@ export const ALGORITHMS = [
       },
     ],
     settings: { iterations: 1000, seed: 42 },
+    // The neighbor probabilities P and the gradient's work table: "never more
+    // than two N x N float64 matrices alive at once" (worker.js).
+    memory: ({ n }) => ({ bytes: 2 * n * n * 8, what: `two tables of ${n.toLocaleString('en-US')} x ${n.toLocaleString('en-US')} numbers` }),
     phases: {
       neighbors: 'Computing neighbors...',
       initial: 'Starting layout (PCA)',
@@ -135,12 +171,16 @@ export const ALGORITHMS = [
       // The option names are umap-learn's n_neighbors and min_dist in this
       // repo's camelCase; the labels keep umap-learn's spelling so they can
       // be looked up.
-      { id: 'nNeighbors', label: 'Neighbors (n_neighbors)', min: 5, max: 50, step: 1, default: 15 },
+      // A cell has n - 1 other cells to be neighbors with.
+      { id: 'nNeighbors', label: 'Neighbors (n_neighbors)', min: 5, max: 50, step: 1, default: 15, limit: ({ n }) => n - 1 },
       { id: 'minDist', label: 'Minimum distance (min_dist)', min: 0, max: 0.99, step: 0.01, default: 0.1 },
     ],
     // The other defaults of umap-learn, fixed. nEpochs = 500 is its choice
     // for data sets of up to 10,000 points.
     settings: { nEpochs: 500, seed: 42, spread: 1, negativeSampleRate: 5, learningRate: 1 },
+    // The neighbor lists (an index and a distance per neighbor) and the graph
+    // built from them (both directions of every edge: two indices and a weight).
+    memory: ({ n }, { nNeighbors = 15 }) => ({ bytes: n * nNeighbors * 12 + 2 * n * nNeighbors * 16, what: 'the neighbor lists and the graph' }),
     phases: {
       neighbors: 'Computing neighbors...',
       graph: 'Building the neighbor graph...',
@@ -159,6 +199,7 @@ export const ALGORITHMS = [
     worker: 'src/scvisWorker.js',
     needs: ['pca50'],
     intro: 'scvis trains a small neural network to squeeze each cell\'s 50 numbers into 2 and expand them back again, with t-SNE\'s cost added so that neighbors stay together. The picture is then a function, not a list of positions, so cells the network has never seen can be placed afterwards.',
+    introAny: 'scvis trains a small neural network to squeeze each cell\'s numbers into 2 and expand them back again, with t-SNE\'s cost added so that neighbors stay together. The picture is then a function, not a list of positions, so cells the network has never seen can be placed afterwards.',
     sliders: [
       // The paper trains for 500 epochs; one epoch here is 5 steps of 512 cells.
       { id: 'epochs', label: 'Training epochs', min: 10, max: 500, step: 10, default: 150 },
@@ -169,7 +210,14 @@ export const ALGORITHMS = [
           { from: 5, text: '50 = the paper\'s choice: the number of input dimensions' },
         ],
       },
-      { id: 'perplexity', label: 'Perplexity', min: 5, max: 50, step: 1, default: 10 },
+      // The t-SNE term is computed within a minibatch, so the rule is t-SNE's
+      // with the minibatch in place of the data: perplexity < batch / 3. The
+      // batch is at most 512 cells, and at most the cells that train (all but
+      // the 10% that "Map new cells" may set aside).
+      {
+        id: 'perplexity', label: 'Perplexity', min: 5, max: 50, step: 1, default: 10,
+        limit: ({ n }) => Math.floor((Math.min(SCVIS_BATCH, n - Math.round(SCVIS_HOLD_OUT * n)) - 1) / 3),
+      },
     ],
     toggles: [
       {
@@ -181,7 +229,15 @@ export const ALGORITHMS = [
     ],
     // The paper's minibatch size, learning rate and L2 penalty. backend is
     // the TensorFlow.js backend to ask for; the worker falls back to 'cpu'.
-    settings: { seed: 42, batchSize: 512, learningRate: 0.01, l2: 0.001, backend: 'webgl' },
+    settings: { seed: 42, batchSize: SCVIS_BATCH, learningRate: 0.01, l2: 0.001, backend: 'webgl' },
+    limits: { batchSize: ({ n }) => n },         // a minibatch cannot hold more cells than there are
+    // The networks' weights with Adam's two running averages of each (about
+    // 384 d + 23,000 numbers, three times, as float32), and a minibatch's
+    // three B x B tables for the t-SNE term.
+    memory: ({ n, d }) => {
+      const batch = Math.min(SCVIS_BATCH, n);
+      return { bytes: 3 * 4 * (384 * d + 23000) + 3 * 8 * batch * batch, what: 'the networks and one minibatch' };
+    },
     phases: {
       building: 'Loading TensorFlow.js and building the model...',
       training: 'Training the networks...',
@@ -202,7 +258,9 @@ export const ALGORITHMS = [
     // The raw counts and the library sizes to normalize them with; pca50 only
     // to score the result against the same data as the other tabs.
     needs: ['counts2000', 'genes2000', 'pca50'],
+    requires: ['counts'],
     intro: 'Most measurements in single-cell data are zero, and many of those zeros are molecules that were missed, not genes that were off. ZIFA is a linear model, like PCA, that allows for this: it works from the raw counts of 500 genes and treats each zero as a possible dropout, the more likely the less the gene is expressed.',
+    introAny: 'Most measurements in single-cell data are zero, and many of those zeros are molecules that were missed, not genes that were off. ZIFA is a linear model, like PCA, that allows for this: it works from the raw counts of the most variable genes (up to 500) and treats each zero as a possible dropout, the more likely the less the gene is expressed.',
     sliders: [
       // The reference code stops after 100 iterations (20 in its block
       // version) or when the parameters settle; this one when the
@@ -212,6 +270,10 @@ export const ALGORITHMS = [
     // genes: the first 500 columns of counts2000.bin, the 500 most variable
     // genes. k = 2 so that the latent space is the picture.
     settings: { genes: 500, k: 2, tol: 1e-6, seed: 42 },
+    limits: { genes: ({ genes }) => genes },     // an upload may have fewer than 500 variable genes
+    // The normalized counts, sparse: at most every stored count (an index
+    // and a double each), and two doubles per cell for its position.
+    memory: ({ n, nnz }) => ({ bytes: nnz * 12 + n * 2 * 8, what: 'the normalized counts' }),
     phases: {
       'loading counts': 'Loading the count matrix...',
       normalizing: 'Normalizing the counts...',
@@ -227,6 +289,27 @@ export const ALGORITHMS = [
     ],
   },
 ];
+
+// What a tab may ask of a dataset in `requires`, and how the page finishes the
+// sentence "<tab label> ..." when a dataset does not have it. Whether a
+// dataset has each one is answered by capabilities() in src/dataset.js.
+export const REQUIREMENTS = {
+  counts: 'needs raw counts: upload a 10x folder or a counts CSV',
+};
+
+// unmetRequirement(entry, has)
+// What it is for: says why a tab cannot run on a dataset, or that it can.
+// Input:  entry = a registry entry; has = what the dataset can offer, as
+//         capabilities(dataset) in src/dataset.js returns it: { counts: true }.
+// Output: null if the tab can run; otherwise a sentence for the page, such as
+//         "ZIFA needs raw counts: upload a 10x folder or a counts CSV."
+// Cost:   O(number of requirements).
+export function unmetRequirement(entry, has) {
+  for (const name of entry.requires || []) {
+    if (!has[name]) return `${entry.label} ${REQUIREMENTS[name]}.`;
+  }
+  return null;
+}
 
 // findAlgorithm(id)
 // What it is for: looks up a tab's registry entry by the id in the URL hash.

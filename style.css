@@ -15,6 +15,7 @@
   --color-error-border: #e5a39c;
   --color-tooltip-text: #ffffff;
   --color-tooltip-surface: #1c1c1a;
+  --color-backdrop: rgba(28, 28, 26, 0.45);   /* what dims the page behind the upload dialog */
   --plot-background: #ffffff;   /* src/renderer.js reads this for the WebGL background */
   /* The scale for "Color by neighbor preservation" on the Compare tab: one
      hue, light to dark, lowest value first. src/compare.js reads this list
@@ -30,6 +31,7 @@
   --font-size-chart: 0.75rem;   /* axis labels inside the KL chart */
   --font-size-heading: 1rem;
   --font-size-title: 1.6rem;
+  --font-size-dialog-title: 1.25rem;
   --font-weight-strong: 600;
   --line-height: 1.5;
   --line-height-title: 1.2;
@@ -50,6 +52,7 @@
   --focus-ring: 2px solid var(--color-accent);
   --ring-swatch-border: 2px solid var(--color-muted);   /* the legend's picture of a ring-style point */
   --border-dashed: 1px dashed var(--color-border);       /* the outline of an empty Compare panel */
+  --border-drop: 2px dashed var(--color-border);         /* the outline of the upload dialog's drop zone */
   --focus-ring-gap: 2px;
   --opacity-disabled: 0.5;
 
@@ -60,11 +63,17 @@
   --kl-chart-height: 120px;
   --tab-bar-height: 42px;       /* one row of tabs: line height + padding + underline */
   --tagline-height: 24px;       /* the one line under the page title (font size x line height) */
+  --dataset-bar-height: 36px;   /* one row of the dataset bar: its buttons' height */
+  --dialog-width: 680px;        /* the upload dialog, where the window is wide enough */
+  --preview-cell-max: 18ch;     /* a cell of the upload preview table is cut off beyond this */
+  --number-input-width: 10ch;   /* the seed and k inputs of the upload dialog */
+  --progress-width: 140px;      /* a phase's progress bar in the upload dialog */
   --tab-underline: 3px;         /* thickness of the line under the selected tab */
-  /* Side of the square plot: as large as fits under the heading and its
-     tagline, the tab bar (its height plus the space around it) and the KL
-     chart (its height plus the space above it) without scrolling. */
-  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--tagline-height) - var(--tab-bar-height) - var(--space-2) - var(--space-3) - var(--kl-chart-height) - var(--space-3))));
+  /* Side of the square plot: as large as fits under the heading, the dataset
+     bar (its height plus the space above it), the tab bar (its height plus
+     the space around it) and the KL chart (its height plus the space above
+     it) without scrolling. */
+  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--tagline-height) - var(--dataset-bar-height) - var(--space-2) - var(--tab-bar-height) - var(--space-2) - var(--space-3) - var(--kl-chart-height) - var(--space-3))));
   --slider-value-width: 4ch;    /* room for the widest slider value: "10.5" or "auto" */
   --swatch-size: 12px;
   --compare-panel-min: 220px;   /* a Compare panel is never narrower than this: four across on a laptop, one on a phone */
@@ -137,6 +146,48 @@ body {
    down, which would otherwise override it). */
 .is-hidden { display: none !important; }
 
+/* On the page for screen readers, not for the eye (a table's caption). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+
+/* ==========================================================================
+   Dataset bar: which data the tabs work on, and the buttons to change it.
+   Built by main.js from DATASET_ACTIONS.
+   ========================================================================== */
+.dataset-bar {
+  display: flex;
+  flex-wrap: wrap;              /* on a phone the buttons go under the name: no sideways scrolling */
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-height: var(--dataset-bar-height);
+  margin-top: var(--space-2);
+}
+
+.dataset-name {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.dataset-title { color: var(--color-text); }
+
+.dataset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.dataset-action {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-small);
+}
+
 
 /* ==========================================================================
    Tab bar: one button per algorithm, built by main.js from src/algorithms.js.
@@ -168,6 +219,23 @@ body {
 .tab[aria-selected="true"] {
   color: var(--color-text);
   border-bottom-color: var(--color-accent);
+}
+
+/* A tab the current dataset cannot run (ZIFA without raw counts). It stays in
+   the bar and can still be focused, so that its reason, the line below the
+   bar, can be reached and read out; it just cannot be opened. */
+.tab[aria-disabled="true"],
+.tab[aria-disabled="true"]:hover {
+  color: var(--color-muted);
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+/* Why a tab is disabled, in a sentence, under the tab bar. */
+.tab-note {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
 }
 
 
@@ -675,3 +743,364 @@ body {
   font-size: var(--font-size-small);
 }
 
+
+/* ==========================================================================
+   "Color by" and "About this dataset", in the legend panel. Both are shown
+   for uploaded data only.
+   ========================================================================== */
+.color-by {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.color-by-label {
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-strong);
+  white-space: nowrap;
+}
+
+/* Every drop-down and number box of the page: the same box as a button. */
+.color-by-select,
+.field-select,
+.role-select,
+.field-number,
+.kmeans-input {
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+  border: var(--border);
+  border-radius: var(--radius-small);
+}
+
+.color-by-select {
+  flex: 1;
+  min-width: 0;                 /* a long column name is cut off, not allowed to widen the panel */
+}
+
+.dataset-notes {
+  margin-top: var(--space-3);
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.dataset-notes-summary {
+  color: var(--color-text);
+  font-weight: var(--font-weight-strong);
+  cursor: pointer;
+}
+
+.dataset-notes-list {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+  overflow-wrap: anywhere;      /* file names have no spaces to break at */
+}
+
+.dataset-note + .dataset-note { margin-top: var(--space-1); }
+
+
+/* ==========================================================================
+   Upload dialog. Its skeleton is in index.html; src/upload.js fills it from
+   the controls declared in src/uploadPlan.js. On a phone it takes the whole
+   width of the window, less a margin.
+   ========================================================================== */
+.upload-dialog {
+  width: min(var(--dialog-width), calc(100vw - 2 * var(--space-3)));
+  max-width: none;              /* the browser's default would cap it below the width above */
+  max-height: calc(100vh - 2 * var(--space-3));
+  padding: var(--space-4);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: var(--border);
+  border-radius: var(--radius-large);
+  overflow-y: auto;
+  overflow-wrap: anywhere;      /* long file and column names break instead of widening the dialog */
+}
+
+.upload-dialog::backdrop { background: var(--color-backdrop); }
+
+.upload-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.upload-title {
+  margin: 0;
+  font-size: var(--font-size-dialog-title);
+  line-height: var(--line-height-title);
+}
+
+/* The promise that nothing leaves the browser: said first, and plainly. */
+.upload-privacy {
+  margin: var(--space-3) 0 var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-page);
+  border-radius: var(--radius-small);
+  font-weight: var(--font-weight-strong);
+}
+
+.upload-step {
+  margin-bottom: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: var(--border);
+}
+
+/* --- step 1: files --- */
+.drop-zone {
+  padding: var(--space-4);
+  border: var(--border-drop);
+  border-radius: var(--radius-large);
+  text-align: center;
+}
+
+.drop-zone.is-over {            /* a file is being dragged over it */
+  background: var(--color-page);
+  border-color: var(--color-accent);
+}
+
+.drop-zone-text { margin: 0 0 var(--space-2); }
+
+.drop-zone-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+/* A file input cannot be styled, so each one lies invisibly over its label,
+   which is drawn as a button. It still takes clicks and the keyboard focus;
+   the label shows the focus ring for it. */
+.file-button {
+  position: relative;
+  display: inline-block;
+}
+
+.file-input,
+.folder-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.file-button:focus-within {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-gap);
+}
+
+.upload-hint,
+.field-hint,
+.role-note,
+.role-about,
+.label-detail {
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.upload-hint { margin: var(--space-2) 0; }
+
+.recognized-list {
+  margin: var(--space-2) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recognized-name { font-weight: var(--font-weight-strong); }
+
+/* Problems with the files or the form: the same box as the page's error banner. */
+.upload-problems,
+.upload-error {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-error-surface);
+  color: var(--color-error-text);
+  border: var(--border-error);
+  border-radius: var(--radius-small);
+}
+
+.sample-files {
+  margin-top: var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+.sample-files summary { cursor: pointer; }
+
+.sample-title { margin: var(--space-2) 0 0; }
+
+.sample-links {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.sample-link,
+.sample-files summary { color: var(--color-accent); }
+
+.sample-button {
+  margin-top: var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+/* --- step 2: preview --- */
+.preview-summary { margin: 0 0 var(--space-2); }
+
+.preview-scroll {               /* .table-scroll gives it its own sideways scrolling */
+  margin-bottom: var(--space-3);
+  border: var(--border);
+  border-radius: var(--radius-small);
+}
+
+.preview-table {
+  border-collapse: collapse;
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.preview-cell,
+.preview-gap {
+  max-width: var(--preview-cell-max);
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  border-bottom: var(--border);
+}
+
+.preview-head .preview-cell,
+.preview-head .preview-gap {
+  background: var(--color-page);
+  font-weight: var(--font-weight-strong);
+}
+
+.preview-gap { color: var(--color-muted); }
+
+.field { margin-bottom: var(--space-3); }
+
+.field-label { font-weight: var(--font-weight-strong); }
+
+.field-select,
+.field-number { display: block; margin-top: var(--space-1); }
+
+.field-number,
+.kmeans-input { width: var(--number-input-width); }
+
+.field-checkbox,
+.field-radio,
+.label-input {
+  margin: 0 var(--space-2) 0 0;
+  accent-color: var(--color-accent);
+}
+
+.field-choice {                 /* a fieldset, without the browser's box around it */
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.field-choice .field-label {
+  margin-bottom: var(--space-1);
+  padding: 0;
+}
+
+.field-option { display: block; }
+
+.field-option:has(.field-radio:disabled) { opacity: var(--opacity-disabled); }
+
+.field-hint { margin: var(--space-1) 0 0; }
+
+/* One column of the table and what it is: name and type on the left, the
+   role on the right. */
+.role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name  select"
+    "about select";
+  gap: 0 var(--space-3);
+  align-items: center;
+  padding: var(--space-1) 0;
+  border-bottom: var(--border);
+}
+
+.role-label { grid-area: name; font-weight: var(--font-weight-strong); }
+.role-about { grid-area: about; }
+.role-select { grid-area: select; }
+.role-note { margin: var(--space-2) 0 0; }
+
+/* --- step 3: labels --- */
+.label-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "input title"
+    ".     detail"
+    ".     warning"
+    ".     extra";
+  gap: 0 var(--space-1);
+  padding: var(--space-2) 0;
+  border-bottom: var(--border);
+}
+
+.label-option:last-child { border-bottom: 0; }   /* the step below draws its own line */
+
+.label-input { grid-area: input; align-self: center; }
+.label-title { grid-area: title; font-weight: var(--font-weight-strong); }
+.label-detail { grid-area: detail; margin: 0; }
+
+.label-warning {
+  grid-area: warning;
+  margin: var(--space-1) 0 0;
+  color: var(--color-error-text);
+  font-size: var(--font-size-small);
+}
+
+.kmeans {
+  grid-area: extra;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  font-size: var(--font-size-small);
+}
+
+/* --- step 4: size --- */
+.size-text {
+  margin: 0 0 var(--space-3);
+  font-weight: var(--font-weight-strong);
+}
+
+/* --- loading --- */
+.upload-run {
+  padding-top: var(--space-3);
+  border-top: var(--border);
+}
+
+.progress-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.progress-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--progress-width);
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-small);
+}
+
+.progress-bar {
+  width: 100%;
+  accent-color: var(--color-accent);
+}

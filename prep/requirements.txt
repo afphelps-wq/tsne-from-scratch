@@ -10,3 +10,5 @@ umap-learn>=0.5       # the UMAP reference in data/reference_v2.json
 # Optional, also prepare_counts.py: the ZIFA reference. It is not on PyPI:
 #   pip install git+https://github.com/epierson9/ZIFA
 # Without it the script still runs and writes "zifa": null.
+# make_upload_fixtures.py (the files in test/fixtures/) needs nothing more:
+# scanpy brings scipy and pandas with it.
