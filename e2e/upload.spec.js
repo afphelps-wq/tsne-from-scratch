@@ -6,11 +6,12 @@
 // Each test starts on the Compare tab, where nothing computes, so that the
 // built-in data's t-SNE run does not compete with what the test is about.
 //
-// Six functions of this project are marked (YOU WRITE) for its author, and
-// the page runs without them through documented fallbacks. These tests pass
-// whether or not they are written: where a fallback changes what the page
-// shows (the UMAP tab cannot run without smoothKnnDist), the test checks
-// that the page SAYS so, and notes it in the report.
+// Six functions of this project were first marked (YOU WRITE) for its
+// author, and the page runs without them through documented fallbacks. All
+// six are written now, but these tests pass either way: where a fallback
+// changes what the page shows (the UMAP tab cannot run without
+// smoothKnnDist), the test checks that the page SAYS so, and notes it in
+// the report.
 
 import { test, expect } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';

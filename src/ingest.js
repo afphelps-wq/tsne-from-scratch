@@ -212,7 +212,7 @@ export async function ingest(files, plan = null, options = {}, hooks = {}) {
   const context = {
     settings,
     notes: [],
-    fallbacks: [],                       // the (YOU WRITE) functions whose stand-in was used
+    fallbacks: [],                       // functions that are stubs (again) and whose stand-in was used
     memory: createMemoryMeter(),
     status: (phase, progress = null) => { if (hooks.status) hooks.status(phase, progress); },
     signal: hooks.signal || null,
