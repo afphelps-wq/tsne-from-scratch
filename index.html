@@ -160,6 +160,14 @@
 
       <!-- The Compare tab's view, shown in place of the grid above. src/compare.js fills it. -->
       <div class="compare-view is-hidden">
+        <!-- Runs go on while this tab is shown, all at once, and every panel moves with
+             its run. "Run all" starts the algorithms that have not run on this data
+             (a panel's own button starts just that one); the line next to it says
+             where the runs stand. -->
+        <div class="compare-actions">
+          <button class="button button-primary compare-run-all" type="button" disabled>Run all</button>
+          <p class="compare-summary" role="status"></p>
+        </div>
         <!-- Every "10" in here (and in the legend panel above) is the scores' neighborhood
              size, in a .scoring-k span: main.js sets them all from the dataset (fewer only
              for data of under 22 cells). -->
@@ -190,7 +198,7 @@
             <tbody class="metrics-body"><!-- one row per algorithm, built by compare.js --></tbody>
           </table>
         </div>
-        <p class="compare-note">Trustworthiness is 1 when every cell's <span class="scoring-k">10</span> nearest neighbors in the picture are also among its <span class="scoring-k">10</span> nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its <span class="scoring-k">10</span> nearest in the data, the share still among its <span class="scoring-k">10</span> nearest in the picture, averaged over cells. Both are measured against the numbers the tabs were given (for PBMC3k, its 50 principal components), for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js.</p>
+        <p class="compare-note">Trustworthiness is 1 when every cell's <span class="scoring-k">10</span> nearest neighbors in the picture are also among its <span class="scoring-k">10</span> nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its <span class="scoring-k">10</span> nearest in the data, the share still among its <span class="scoring-k">10</span> nearest in the picture, averaged over cells. Both are measured against the numbers the tabs were given (for PBMC3k, its 50 principal components), for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js. Runs that go at the same time share the processor: on a machine with fewer free cores than runs, each takes longer than it would alone.</p>
       </div>
     </div>
 
@@ -263,8 +271,8 @@
       </div>
       <div class="card stat-tile">
         <p class="stat-label">Tests passing</p>
-        <p class="stat-value">438</p>
-        <p class="stat-caption">Unit tests, plus 12 in a real browser.</p>
+        <p class="stat-value">445</p>
+        <p class="stat-caption">Unit tests, plus 14 in a real browser.</p>
       </div>
     </div>
     <p class="step-prose section-prose"></p>

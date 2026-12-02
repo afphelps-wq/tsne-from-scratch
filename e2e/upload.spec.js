@@ -3,8 +3,9 @@
 //
 //   npm run e2e
 //
-// Each test starts on the Compare tab, where nothing computes, so that the
-// built-in data's t-SNE run does not compete with what the test is about.
+// Each test starts on the Compare tab, where nothing computes until a button
+// there is pressed, so that the built-in data's t-SNE run does not compete
+// with what the test is about.
 //
 // Six functions of this project were first marked (YOU WRITE) for its
 // author, and the page runs without them through documented fallbacks. All
@@ -85,6 +86,11 @@ async function runTab(page, name) {
 
 // The value of one readout of the status panel ("Trustworthiness" -> "0.898 (k = 10)").
 const readout = (page, label) => page.locator('.readout', { has: page.locator('dt', { hasText: new RegExp(`^${label}$`) }) }).locator('dd');
+
+// One panel of the Compare tab, by its algorithm. (Not by its heading's name:
+// the pad number and the score that style.css prints around the title are
+// part of that name.)
+const comparePanel = (page, name) => page.locator(`.compare-panel[aria-labelledby="compare-title-${name.toLowerCase()}"]`);
 
 // The page must never scroll sideways.
 async function expectNoSidewaysScroll(page) {
@@ -416,3 +422,114 @@ test('12. "Color by neighbor preservation" on a tab: the readout, the scale in t
 
   await expectNoSidewaysScroll(page);
 });
+
+test('13. the Compare tab runs the algorithms side by side: each picture is shown while its run is going', async ({ page }) => {
+  await chooseFiles(page, TEN_X);
+  await load(page);
+  const view = page.locator('.compare-view');
+  const summary = view.locator('.compare-summary');
+  const runAll = view.getByRole('button', { name: 'Run all' });
+  const panel = (name) => comparePanel(page, name);
+  const scores = (name) => view.locator('.metrics-row', { has: page.getByRole('rowheader', { name, exact: true }) }).locator('td');
+  const NAMES = ['t-SNE', 'UMAP', 'scvis', 'ZIFA'];
+
+  // Loaded while the Compare tab is shown: nothing has run, and nothing runs by itself.
+  await expect(view).toBeVisible();
+  await expect(summary).toHaveText('4 not run yet.');
+  await expect(view.locator('.compare-canvas:visible')).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(summary).toHaveText('4 not run yet.');
+
+  // A panel's own button runs that algorithm here, without opening its tab.
+  await panel('ZIFA').getByRole('button', { name: 'Run ZIFA' }).click();
+  await expect(summary).toHaveText('1 finished, 3 not run yet.', { timeout: RUN_TIMEOUT });
+  await expect(page).toHaveURL(/#compare$/);
+  await expect(panel('ZIFA').locator('.compare-canvas')).toBeVisible();
+  await expect(scores('ZIFA').nth(0)).toHaveText(/^[01]\.\d{3}$/);
+
+  // "Run all" starts the other three at once.
+  await expect(runAll).toBeEnabled();
+  await runAll.click();
+  await expect(runAll).toBeDisabled();
+
+  // scvis takes seconds on this data, the others well under one. While it
+  // trains, its panel shows its picture so far and how far it is, the picture
+  // changes, and it has no scores yet.
+  const scvis = panel('scvis');
+  const counter = scvis.locator('.compare-status');
+  await expect(counter).toHaveText(/^\d+ \/ 150$/, { timeout: RUN_TIMEOUT });
+  await expect(scvis.locator('.compare-canvas')).toBeVisible();
+  await expect(scores('scvis').nth(0)).toHaveText('–');
+  const early = await scvis.locator('.compare-canvas').screenshot();
+  await expect.poll(async () => Buffer.compare(await scvis.locator('.compare-canvas').screenshot(), early), { message: 'the scvis picture moves while its run is going' }).not.toBe(0);
+
+  // Meanwhile the quick ones have finished, each with its scores in the table.
+  await expect(summary).toHaveText('1 running, 3 finished.', { timeout: RUN_TIMEOUT });
+  for (const name of ['t-SNE', 'UMAP', 'ZIFA']) {
+    await expect(scores(name).nth(0)).toHaveText(/^[01]\.\d{3}$/);
+    await expect(panel(name).locator('.compare-status')).toBeHidden();
+  }
+
+  // Opening an algorithm's tab makes the other runs wait (about 7 scvis
+  // epochs pass in a second on a laptop; fewer than that in three seconds
+  // means it waited); back on the Compare tab they go on.
+  const epoch = async () => Number((await counter.textContent()).split(' ')[0]);
+  const before = await epoch();
+  await page.getByRole('tab', { name: 'UMAP', exact: true }).click();
+  await expect(page.locator('.status-text')).toHaveText('Done');          // UMAP's own run, finished on the Compare tab
+  await expect(readout(page, 'Epoch')).toHaveText('500 / 500');
+  await page.waitForTimeout(3000);
+  await page.getByRole('tab', { name: 'Compare' }).click();
+  expect(await epoch() - before, 'scvis waited while another tab was on screen').toBeLessThanOrEqual(5);
+  await expect.poll(epoch, { message: 'scvis goes on when the Compare tab is back' }).toBeGreaterThan(before + 5);
+
+  // To the end: four pictures, four rows of scores, nothing left to start.
+  await expect(summary).toHaveText('4 finished.', { timeout: RUN_TIMEOUT });
+  for (const name of NAMES) {
+    await expect(panel(name).locator('.compare-canvas')).toBeVisible();
+    await expect(panel(name).locator('.compare-status')).toBeHidden();
+    await expect(scores(name).nth(0)).toHaveText(/^[01]\.\d{3}$/);
+    await expect(scores(name).nth(1)).toHaveText(/^[01]\.\d{3}$/);
+    await expect(scores(name).nth(2)).toHaveText(/^(\d+\.\d s|\d+ min \d+ s)$/);
+  }
+  await expect(runAll).toBeDisabled();
+
+  // A run that finished here is what its own tab shows: nothing starts again.
+  const trust = await scores('t-SNE').nth(0).textContent();
+  await page.getByRole('tab', { name: 't-SNE', exact: true }).click();
+  await expect(page.locator('.status-text')).toHaveText('Done');
+  await expect(readout(page, 'Iteration')).toHaveText('1000 / 1000');
+  await expect(readout(page, 'Trustworthiness')).toHaveText(`${trust} (k = 10)`);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.status-text')).toHaveText('Done');
+  await expectNoSidewaysScroll(page);
+});
+
+test('14. on a device with little memory the Compare tab runs two at a time, and the rest wait their turn', async ({ page }) => {
+  // Chrome reports the device's memory in GB. 4 or less halves what the page
+  // allows itself to 300 MB, and a run on PBMC3k needs 111 MB: two fit at once.
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => 4 }));
+  await page.reload();
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
+  const summary = page.locator('.compare-summary');
+  const waiting = 'Waiting for memory: starts when another run has finished.';
+  const boxText = (name) => comparePanel(page, name).locator('.compare-empty-text');
+
+  await expect(page.getByRole('button', { name: 'Run all' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Run all' }).click();
+  await expect(summary).toHaveText('2 running, 2 waiting for memory.');
+  await expect(boxText('scvis')).toHaveText(waiting);
+  await expect(boxText('ZIFA')).toHaveText(waiting);
+
+  // UMAP ends first, after a few seconds: the next in line starts, the last still waits.
+  await expect(summary).toHaveText('2 running, 1 waiting for memory, 1 finished.', { timeout: RUN_TIMEOUT });
+  await expect(comparePanel(page, 'UMAP').locator('.compare-canvas')).toBeVisible();
+  await expect(boxText('scvis')).not.toHaveText(waiting);
+  await expect(boxText('ZIFA')).toHaveText(waiting);
+
+  // Opening the tab of a run that is waiting starts it there, by itself as on any tab.
+  await page.getByRole('tab', { name: 'ZIFA', exact: true }).click();
+  await expect(page.locator('.status-text')).toHaveText('Done', { timeout: RUN_TIMEOUT });
+  await expect(readout(page, 'Trustworthiness')).toHaveText(/^0\.\d{3} \(k = 10\)$/);
+});
+

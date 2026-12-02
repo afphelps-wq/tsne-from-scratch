@@ -119,6 +119,25 @@ export function estimateMemory(entry, shape, options = {}) {
   return { bytes: n * d * DOUBLE + largest.bytes, what: largest.what };
 }
 
+// fitsAlongside(bytes, busyBytes, budget)
+// What it is for: on the Compare tab several runs go at once, and each holds
+//   its large tables while it does. This says whether one more may start
+//   now, so that together they stay inside the budget a single run is held
+//   to; one that may not waits until a run ends and frees its share.
+// Input:  bytes     = what the run that wants to start needs (estimateMemory);
+//         busyBytes = the sum for the runs that are going, or paused
+//                     part-way (a paused run keeps its tables);
+//         budget    = memoryBudget().
+// Output: true if it may start. With nothing else going the answer is
+//         always true: whether a run fits by itself is memoryProblem's question.
+// Cost:   O(1).
+// For scale: a run needs about 16 n^2 bytes. On PBMC3k (2,638 cells) that
+//   is 111 MB, so all four fit in 600 MB at once; at the 5,000 cells an
+//   upload may keep it is 400 MB, and they take turns.
+export function fitsAlongside(bytes, busyBytes, budget) {
+  return busyBytes === 0 || busyBytes + bytes <= budget;
+}
+
 // largestFit(budget)
 // What it is for: the most cells whose runs fit in a memory budget, rounded
 //   down to a hundred. Nearly all of a run's need is the 16 n^2 bytes of two
