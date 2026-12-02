@@ -10,6 +10,12 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- .site holds everything between the top of the page and its end.
+       .shell is the rounded body around the playground. The <main> inside it,
+       and everything in that, is the app: main.js, compare.js and upload.js
+       look its elements up by class, so nothing in there is renamed or moved. -->
+  <div class="site">
+  <div class="shell" id="playground">
   <main class="page">
     <header>
       <h1 class="page-title">t-SNE from scratch</h1>
@@ -118,6 +124,8 @@
 
     <p class="tooltip is-hidden" role="tooltip"></p>
   </main>
+  </div>
+  </div>
 
   <!-- The upload panel. src/upload.js fills the empty elements; the controls
        are declared in src/uploadPlan.js. A <dialog> opened with showModal()

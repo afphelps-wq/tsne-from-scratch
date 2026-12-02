@@ -98,23 +98,27 @@
   --page-max-width: 1200px;
   --measure: 68ch;              /* the width of a column of prose */
   --intro-max-width: 62ch;
-  --sidebar-width: 264px;
+  --sidebar-width: 240px;       /* the controls and legend column; 320px from 1024px up (see the layout) */
+  --layout-gap: var(--space-4); /* between the cards of the playground */
   --card-padding: var(--space-4);
+  --card-label-height: calc(var(--font-size-label) + var(--space-3));   /* a card's label line and the space under it */
+  --toolbar-buttons-width: 216px;   /* Pause and Restart, side by side in the plot's toolbar */
   --control-height: 40px;       /* buttons */
   --control-height-small: 32px; /* segmented choices, small buttons, inputs */
   --kl-chart-height: 120px;
-  --tab-bar-height: 42px;       /* one row of tabs: line height + padding + underline */
+  --tab-bar-height: 43px;       /* one row of tabs: a tab's height + the bar's two borders */
   --dataset-bar-height: 36px;   /* one row of the dataset bar: its buttons' height */
   --dialog-width: 680px;        /* the upload dialog, where the window is wide enough */
   --preview-cell-max: 18ch;     /* a cell of the upload preview table is cut off beyond this */
   --number-input-width: 10ch;   /* the seed and k inputs of the upload dialog */
   --progress-width: 140px;      /* a phase's progress bar in the upload dialog */
-  --tab-underline: 3px;         /* thickness of the line under the selected tab */
-  /* Side of the square plot: as large as fits under the heading, the dataset
-     bar (its height plus the space above it), the tab bar (its height plus
-     the space around it) and the KL chart (its height plus the space above
-     it) without scrolling. */
-  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--dataset-bar-height) - var(--space-2) - var(--tab-bar-height) - var(--space-2) - var(--space-3) - var(--kl-chart-height) - var(--space-3))));
+  --tab-underline: 3px;         /* no longer drawn (the selected tab is filled); kept for anything that reads it */
+  /* Side of the square plot: as large as fits in the window together with
+     what sits above and around it: the dataset bar (its height plus the
+     space above it), the tab bar (its height plus the space around it), and
+     230px for the intro, the card's label and padding, and the toolbar under
+     the plot. The status strip is below the plot now, so it is not counted. */
+  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--dataset-bar-height) - var(--space-2) - var(--tab-bar-height) - var(--space-2) - var(--space-3))));
   --slider-value-width: 48px;   /* the box that shows a slider's value: room for "0.99" or "auto" */
   --slider-thumb-width: 14px;   /* the slider's handle: a tall rounded rectangle */
   --slider-thumb-height: 22px;
@@ -146,6 +150,35 @@ body {
   max-width: var(--page-max-width);
   margin: 0 auto;
   padding: var(--space-5) var(--space-4);
+}
+
+/* The outer wrapper of everything between the top bar and the footer, and
+   inside it the shell: the sampler's rounded body, which holds the whole
+   playground. */
+.site {
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) var(--space-7);
+}
+
+.shell {
+  padding: var(--space-6);
+  background: var(--surface-shell);
+  border: var(--border);
+  border-radius: var(--radius-shell);
+}
+
+.shell .page {                  /* the shell gives the width and the padding now */
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+@media (max-width: 819px) {     /* on a phone the shell keeps less for itself */
+  .shell {
+    padding: var(--space-4);
+    border-radius: var(--radius-large);
+  }
 }
 
 .page-title {
@@ -309,33 +342,43 @@ a {
 
 /* ==========================================================================
    Tab bar: one button per algorithm, built by main.js from src/algorithms.js.
-   The selected tab (aria-selected="true") is underlined.
+   A segmented control: one outlined box, the selected tab
+   (aria-selected="true") filled in black.
    ========================================================================== */
 .tab-bar {
   display: flex;
   flex-wrap: wrap;              /* on a phone, tabs that do not fit go to a second row: no sideways scrolling */
-  gap: 0 var(--space-2);
+  /* The lines between the segments are the bar's own background showing
+     through the gaps, so they are right however the tabs wrap. */
+  gap: var(--border-width);
+  width: fit-content;
+  max-width: 100%;
   min-height: var(--tab-bar-height);   /* reserved before main.js adds the tabs, so the page does not jump */
-  margin: var(--space-2) 0 var(--space-3);
-  border-bottom: var(--border);
+  margin: var(--space-3) 0 var(--space-4);
+  background: var(--color-border);
+  border: var(--border);
+  border-radius: var(--radius-small);
+  overflow: hidden;             /* clips the end segments to the rounded corners */
 }
 
 .tab {
-  margin-bottom: calc(-1 * var(--border-width));   /* the underline sits on top of the bar's own border */
-  padding: var(--space-2) var(--space-3);
-  background: none;
+  flex: 1 1 auto;
+  min-height: var(--control-height);
+  padding: 0 var(--space-4);
+  background: var(--color-surface);
   color: var(--color-muted);
   font-weight: var(--font-weight-strong);
   border: 0;
-  border-bottom: var(--tab-underline) solid transparent;
   cursor: pointer;
 }
 
 .tab:hover { color: var(--color-text); }
 
+.tab:focus-visible { outline-offset: calc(-1 * var(--focus-ring-gap) - 2px); }   /* inside the tab: the bar clips what is outside */
+
 .tab[aria-selected="true"] {
-  color: var(--color-text);
-  border-bottom-color: var(--color-text);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
 }
 
 /* A tab the current dataset cannot run (ZIFA without raw counts). It stays in
@@ -343,6 +386,7 @@ a {
    bar, can be reached and read out; it just cannot be opened. */
 .tab[aria-disabled="true"],
 .tab[aria-disabled="true"]:hover {
+  background: var(--color-surface);
   color: var(--color-faint);
   cursor: not-allowed;
 }
@@ -358,28 +402,49 @@ a {
 /* ==========================================================================
    Layout: one grid with named areas. To rearrange the panels, edit
    grid-template-areas only. (A media query cannot read a custom property, so
-   the 820px breakpoint is written out here.)
+   the breakpoints, 820px and 1024px, are written out here.)
+
+   The plot is on the left with the controls and the legend beside it; the
+   status strip runs along the bottom, full width.
    ========================================================================== */
+
+/* The panel is a size container: inside it, 100cqw is the panel's width. The
+   layout needs that to know how wide the plot's column is (see below). */
+.tab-panel { container-type: inline-size; }
+
 .layout {
+  position: relative;           /* the plot's toolbar buttons are placed against it */
   display: grid;
-  gap: var(--space-4) var(--space-5);
+  gap: var(--layout-gap);
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "status"
     "plot"
     "controls"
+    "status"
     "legend";
 }
 
 @media (min-width: 820px) {
   .layout {
-    grid-template-columns: minmax(0, var(--plot-size)) var(--sidebar-width);
-    grid-template-rows: auto auto 1fr;
+    /* The plot's column: wide enough for the plot at its full size and the
+       card around it, or whatever the sidebar leaves, whichever is less.
+       It is spelled out as a length (and not left to the grid) because the
+       toolbar buttons below are placed with the same number. */
+    --plot-column: min(
+      calc(var(--plot-size) + 2 * var(--card-padding) + 2 * var(--border-width)),
+      calc(100cqw - var(--layout-gap) - var(--sidebar-width))
+    );
+    grid-template-columns: var(--plot-column) minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
     grid-template-areas:
-      "status status"
       "plot   controls"
-      "plot   legend";
+      "plot   legend"
+      "status status";
   }
+}
+
+@media (min-width: 1024px) {
+  :root { --sidebar-width: 320px; }
 }
 
 .status-panel   { grid-area: status; }
@@ -464,6 +529,37 @@ a {
   font-size: var(--font-size-small);
 }
 
+/* From 820px the strip is two columns: the run's state and numbers on the
+   left, the chart on the right. A tab without a chart has one column. */
+@media (min-width: 820px) {
+  .status-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-areas:
+      "label    label"
+      "state    chart"
+      "readouts chart"
+      "note     chart";
+    grid-template-rows: auto auto auto 1fr;
+    align-items: start;
+  }
+
+  .status-panel:has(.kl-chart.is-hidden) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "label"
+      "state"
+      "readouts"
+      "note";
+  }
+
+  .status-panel::before { grid-area: label; }
+  .status-text { grid-area: state; }
+  .readouts { grid-area: readouts; }
+  .status-note { grid-area: note; }
+  .kl-chart { grid-area: chart; }
+}
+
 /* KL divergence against iteration, drawn by src/klChart.js. The chart reads
    its look from here: its text font and size from this rule (uppercase
    included), its line color from --color-accent as this element sees it,
@@ -486,7 +582,15 @@ a {
 /* ==========================================================================
    Plot
    ========================================================================== */
-.plot-panel { max-width: var(--plot-size); }
+.plot-panel {
+  display: flex;                /* label, plot, toolbar: one under the other */
+  flex-direction: column;
+}
+
+.plot-panel::before {           /* its label has a fixed height: the toolbar buttons are placed below it by arithmetic */
+  flex: none;
+  height: var(--font-size-label);
+}
 
 .plot-canvas {
   display: block;
@@ -502,11 +606,39 @@ a {
   cursor: grab;
 }
 
-/* The toolbar strip under the plot: how to move around in it. */
+/* The toolbar strip under the plot: how to move around in it on the left,
+   and from 820px Pause and Restart on the right. */
 .plot-hint {
   margin: var(--space-3) 0 0;
   color: var(--color-muted);
   font-size: var(--font-size-small);
+}
+
+/* Pause and Restart belong to the controls panel in the HTML and stay there
+   for the keyboard and for screen readers. On a wide screen they are SHOWN
+   in the plot's toolbar: taken out of the controls card and placed at the
+   bottom right of the plot card. The plot card starts at the layout's top
+   left corner and everything in it has a known size (the canvas is a square
+   as wide as the card's inside), so the place is arithmetic:
+     left = the card's inner right edge, less the buttons' width;
+     top  = the card's border, padding and label, the canvas, and the
+            toolbar's margin. */
+@media (min-width: 820px) {
+  .plot-hint {
+    min-height: var(--control-height);
+    padding-right: calc(var(--toolbar-buttons-width) + var(--space-4));   /* room for the buttons beside it */
+  }
+
+  .button-row {
+    position: absolute;
+    left: calc(var(--plot-column) - var(--border-width) - var(--card-padding) - var(--toolbar-buttons-width));
+    top: calc(
+      var(--border-width) + var(--card-padding) + var(--card-label-height)
+      + (var(--plot-column) - 2 * var(--card-padding) - 2 * var(--border-width))
+      + var(--space-3)
+    );
+    width: var(--toolbar-buttons-width);
+  }
 }
 
 
