@@ -1026,6 +1026,8 @@ body {
   border-bottom: var(--border);
 }
 
+.label-option:last-child { border-bottom: 0; }   /* the step below draws its own line */
+
 .label-input { grid-area: input; align-self: center; }
 .label-title { grid-area: title; font-weight: var(--font-weight-strong); }
 .label-detail { grid-area: detail; margin: 0; }
