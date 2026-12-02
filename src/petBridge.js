@@ -1,0 +1,193 @@
+// The link to Elephant Pet (pet/ in this repository), a desktop companion
+// that gives hints about what the page is showing.
+//
+// When the page opens it tries ws://127.0.0.1:47213. If the pet is running,
+// the page sends it a summary snapshot whenever something changes: the
+// dataset, the tab on screen, a run's phase, its scores. If the pet is not
+// running nothing happens: the page tries again now and then, quietly, and
+// works exactly as without it.
+//
+// What is sent: names, counts and summary numbers (see summarize below).
+// Never the cells' data, positions or counts. Nothing leaves this computer:
+// 127.0.0.1 is this Mac.
+//
+// Chrome asks once whether this site may "access other apps and services on
+// this device"; the pet only hears from the page after "Allow".
+
+export const PET_PORT = 47213;
+
+// summarize({ dataset, tab, compare }) -> a JSON-ready snapshot
+// What it is for: the one message the pet reads.
+// Input:  dataset = the current Dataset (src/dataset.js), or null
+//         tab     = { id, label, runId, phase, options, frame, metrics,
+//                     preservation, positions, runtimeMs } for the algorithm
+//                   tab on screen, or null (the Compare tab, or no data yet).
+//                   positions is Float32Array(2N) or null; preservation is
+//                   { values: Float32Array(N), mean, k } or null.
+//         compare = [{ id, label, result }] for the other tabs; result is
+//                   the tab's latest finished run (main.js captureResult) or null
+// Output: { dataset, tab, compare } with every array reduced to a summary.
+//   Per label of the active label column: its cell count, the centroid and
+//   root-mean-square spread of its cells in the current picture, and its
+//   cells' mean neighbor preservation.
+// Cost:   O(N) per call.
+export function summarize({ dataset, tab, compare = [] }) {
+  const column = dataset && dataset.activeLabel >= 0 ? dataset.labelColumns[dataset.activeLabel] : null;
+  const out = { dataset: null, tab: null, compare: [] };
+
+  if (dataset) {
+    out.dataset = {
+      name: dataset.name,
+      source: dataset.source,
+      n: dataset.n,
+      d: dataset.d,
+      hasCounts: Boolean(dataset.counts || dataset.loadCounts),
+      notes: (dataset.notes || []).slice(0, 10),
+      label: column ? { name: column.name, categories: categoryCounts(column) } : null,
+    };
+  }
+
+  if (tab) {
+    out.tab = {
+      id: tab.id,
+      label: tab.label,
+      runId: tab.runId,
+      phase: tab.phase,
+      options: plainNumbers(tab.options),
+      frame: tab.frame ? plainNumbers(tab.frame, ['type', 'runId', 'positions']) : null,
+      trustworthiness: tab.metrics ? tab.metrics.trustworthiness ?? null : null,
+      k: tab.metrics ? tab.metrics.k ?? null : null,
+      preservation: tab.preservation ? {
+        mean: tab.preservation.mean,
+        k: tab.preservation.k,
+        byLabel: column ? labelMeans(column, tab.preservation.values) : [],
+      } : null,
+      clusters: column && tab.positions ? labelGeometry(column, tab.positions) : [],
+      runtimeMs: tab.runtimeMs ?? null,
+    };
+  }
+
+  for (const entry of compare) {
+    if (!entry.result) continue;
+    out.compare.push({
+      id: entry.id,
+      label: entry.label,
+      trustworthiness: entry.result.trustworthiness,
+      preservation: entry.result.preservation ? entry.result.preservation.mean : null,
+      runtimeMs: entry.result.runtimeMs,
+    });
+  }
+  return out;
+}
+
+function categoryCounts(column) {
+  const counts = new Array(column.categories.length).fill(0);
+  for (const code of column.codes) if (code >= 0 && code < counts.length) counts[code] += 1;
+  return column.categories.map((name, i) => ({ name, count: counts[i] }));
+}
+
+// Mean of `values` over each label's cells, for labels that have cells.
+function labelMeans(column, values) {
+  if (!values || values.length !== column.codes.length) return [];
+  const sum = new Float64Array(column.categories.length);
+  const count = new Float64Array(column.categories.length);
+  column.codes.forEach((code, i) => {
+    if (code < 0 || code >= sum.length || !Number.isFinite(values[i])) return;
+    sum[code] += values[i];
+    count[code] += 1;
+  });
+  return column.categories
+    .map((name, c) => ({ name, mean: count[c] ? sum[c] / count[c] : null }))
+    .filter((x) => x.mean !== null);
+}
+
+// Each label's centroid and RMS distance from it, in the picture's units.
+function labelGeometry(column, positions) {
+  const L = column.categories.length;
+  if (positions.length !== 2 * column.codes.length) return [];
+  const sx = new Float64Array(L), sy = new Float64Array(L), sxx = new Float64Array(L), n = new Float64Array(L);
+  column.codes.forEach((c, i) => {
+    const x = positions[2 * i], y = positions[2 * i + 1];
+    if (c < 0 || c >= L || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    sx[c] += x; sy[c] += y; sxx[c] += x * x + y * y; n[c] += 1;
+  });
+  const out = [];
+  for (let c = 0; c < L; c++) {
+    if (!n[c]) continue;
+    const cx = sx[c] / n[c], cy = sy[c] / n[c];
+    const spread = Math.sqrt(Math.max(0, sxx[c] / n[c] - cx * cx - cy * cy));
+    out.push({ name: column.categories[c], count: n[c], cx, cy, spread });
+  }
+  return out;
+}
+
+// The number, boolean and short string fields of an object, without `skip`.
+function plainNumbers(object, skip = []) {
+  const out = {};
+  if (!object) return out;
+  for (const [key, value] of Object.entries(object)) {
+    if (skip.includes(key)) continue;
+    if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
+    else if (typeof value === 'boolean') out[key] = value;
+    else if (typeof value === 'string' && value.length < 80) out[key] = value;
+  }
+  return out;
+}
+
+// createPetBridge(getSnapshot) -> { notify(reason) }
+// What it is for: keeping the pet up to date. Call notify() whenever the
+//   page changes; it sends getSnapshot() if the pet is connected. 'frame'
+//   notifications (many per second during a run) are sent at most every 3 s;
+//   every other reason is sent at once.
+// Off in automated browsers (navigator.webdriver), so the page's tests do
+//   not see failed connection attempts in the console.
+export function createPetBridge(getSnapshot, {
+  url = `ws://127.0.0.1:${PET_PORT}`,
+  WebSocketImpl = globalThis.WebSocket,
+  enabled = !(globalThis.navigator && globalThis.navigator.webdriver),
+  now = () => Date.now(),
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+} = {}) {
+  let socket = null;
+  let open = false;
+  let retryMs = 2000;
+  let lastFrameSent = 0;
+
+  function connect() {
+    if (!enabled || !WebSocketImpl) return;
+    try {
+      socket = new WebSocketImpl(url);
+    } catch {
+      return;   // a browser that refuses outright: no pet for this page
+    }
+    socket.onopen = () => { open = true; retryMs = 2000; send('hello'); };
+    socket.onclose = () => {
+      open = false;
+      socket = null;
+      setTimer(connect, retryMs);
+      retryMs = Math.min(retryMs * 2, 60000);        // 2 s, 4 s, ... at most once a minute
+    };
+    socket.onerror = () => {};                       // onclose follows and schedules the retry
+  }
+
+  function send(reason) {
+    if (!open || !socket) return;
+    let snapshot;
+    try { snapshot = getSnapshot(); } catch { return; }
+    try { socket.send(JSON.stringify({ type: 'stats', reason, snapshot })); } catch { /* closing */ }
+  }
+
+  connect();
+
+  return {
+    notify(reason) {
+      if (!open) return;
+      if (reason === 'frame') {
+        if (now() - lastFrameSent < 3000) return;
+        lastFrameSent = now();
+      }
+      send(reason);
+    },
+    isOpen: () => open,
+  };
+}

@@ -1,0 +1,93 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.elephant {
+  position: absolute;
+  bottom: 4px;
+  left: 0;
+  width: 120px;
+  height: 96px;
+  cursor: pointer;
+  will-change: transform;
+}
+.elephant svg { display: block; transition: transform 0.15s; transform-origin: 60px 96px; }
+.elephant.facing-left svg { transform: scaleX(-1); }
+
+/* Walking: the near and far legs swing in opposite phase. */
+.elephant .leg { transform-box: fill-box; transform-origin: 50% 0; }
+.elephant.walking .leg-back-near, .elephant.walking .leg-front-far { animation: step 0.7s ease-in-out infinite; }
+.elephant.walking .leg-front-near, .elephant.walking .leg-back-far { animation: step 0.7s ease-in-out infinite reverse; }
+.elephant.walking .body, .elephant.walking .head { animation: bob 0.35s ease-in-out infinite alternate; }
+@keyframes step { 0% { transform: rotate(14deg); } 50% { transform: rotate(-14deg); } 100% { transform: rotate(14deg); } }
+@keyframes bob { from { transform: translateY(0); } to { transform: translateY(-1.5px); } }
+
+.elephant .ear { transform-box: fill-box; transform-origin: 80% 30%; animation: flap 4s ease-in-out infinite; }
+@keyframes flap { 0%, 88%, 100% { transform: rotate(0); } 92% { transform: rotate(-12deg); } 96% { transform: rotate(4deg); } }
+
+.elephant .trunk { transform-box: fill-box; transform-origin: 0 0; }
+.elephant.talking .trunk { animation: trunk 0.6s ease-in-out 3; }
+@keyframes trunk { 50% { transform: rotate(-18deg); } }
+
+.elephant .eye { transform-box: fill-box; transform-origin: 50% 50%; animation: blink 5s infinite; }
+@keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.1); } }
+
+.elephant .tail { transform-box: fill-box; transform-origin: 100% 0; animation: wag 1.6s ease-in-out infinite; }
+@keyframes wag { 50% { transform: rotate(12deg); } }
+
+.elephant.hop svg { animation: hop 0.45s ease-out; }
+@keyframes hop { 40% { translate: 0 -14px; } }
+
+/* The speech bubble, placed above the elephant by pet.js. */
+.bubble {
+  position: absolute;
+  bottom: 108px;
+  left: 0;
+  max-width: 320px;
+  min-width: 140px;
+  box-sizing: border-box;
+  padding: 10px 28px 10px 12px;
+  background: #fffdf8;
+  color: #1d1d1f;
+  border: 2px solid #26292d;
+  border-radius: 14px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  transition: opacity 0.2s;
+}
+.bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -9px;
+  left: var(--tail, 40px);
+  width: 14px;
+  height: 14px;
+  background: #fffdf8;
+  border-right: 2px solid #26292d;
+  border-bottom: 2px solid #26292d;
+  transform: rotate(45deg);
+}
+.bubble.is-hidden { opacity: 0; pointer-events: none; }
+.bubble.mood-concerned { border-color: #b4532a; }
+.bubble.mood-concerned::after { border-color: #b4532a; }
+.bubble.mood-curious { border-color: #2f5fb3; }
+.bubble.mood-curious::after { border-color: #2f5fb3; }
+.bubble-text { margin: 0; white-space: pre-wrap; }
+.bubble-text.thinking { letter-spacing: 3px; color: #777; }
+.bubble-close {
+  position: absolute; top: 4px; right: 6px;
+  border: 0; background: none; font-size: 16px; line-height: 1; color: #888; cursor: pointer;
+}
+.bubble-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.bubble-actions:empty { display: none; }
+.bubble-actions button {
+  font: 600 11px -apple-system, BlinkMacSystemFont, sans-serif;
+  text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 5px 9px; border-radius: 999px; border: 0;
+  background: #111; color: #fff; cursor: pointer;
+}

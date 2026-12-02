@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <title>Elephant Pet</title>
+  <link rel="stylesheet" href="pet.css">
+</head>
+<body>
+  <div class="bubble is-hidden" role="status" aria-live="polite">
+    <button class="bubble-close" type="button" aria-label="Close">×</button>
+    <p class="bubble-text"></p>
+    <div class="bubble-actions"></div>
+  </div>
+
+  <div class="elephant" title="Click me for a hint">
+    <!-- An original drawing: a round gray elephant seen from the side, facing right. -->
+    <svg viewBox="0 0 120 96" width="120" height="96" aria-hidden="true">
+      <g class="tail"><path d="M14 44 q-8 4 -9 14" fill="none" stroke="#7d8792" stroke-width="3" stroke-linecap="round"/><circle cx="5" cy="59" r="2.6" fill="#5f6873"/></g>
+      <g class="leg leg-back-far"><rect x="22" y="58" width="13" height="28" rx="6" fill="#838d98"/></g>
+      <g class="leg leg-front-far"><rect x="62" y="58" width="13" height="28" rx="6" fill="#838d98"/></g>
+      <ellipse class="body" cx="48" cy="48" rx="38" ry="27" fill="#9aa4af"/>
+      <g class="leg leg-back-near"><rect x="30" y="60" width="14" height="28" rx="6.5" fill="#9aa4af"/><rect x="30" y="83" width="14" height="5" rx="2.5" fill="#e9e4dc"/></g>
+      <g class="leg leg-front-near"><rect x="70" y="60" width="14" height="28" rx="6.5" fill="#9aa4af"/><rect x="70" y="83" width="14" height="5" rx="2.5" fill="#e9e4dc"/></g>
+      <g class="head">
+        <circle cx="88" cy="36" r="21" fill="#a3adb7"/>
+        <g class="trunk"><path d="M104 42 q10 8 8 22 q-1 7 -6 8" fill="none" stroke="#a3adb7" stroke-width="9" stroke-linecap="round"/></g>
+        <path d="M100 48 q6 4 9 2" fill="none" stroke="#f4efe6" stroke-width="3" stroke-linecap="round"/>
+        <g class="ear"><ellipse cx="78" cy="38" rx="13" ry="17" fill="#8e98a3"/><ellipse cx="79" cy="39" rx="8.5" ry="12" fill="#e7b7bf"/></g>
+        <g class="eye"><circle cx="96" cy="31" r="2.8" fill="#26292d"/><circle cx="97" cy="30" r="0.9" fill="#fff"/></g>
+        <ellipse class="cheek" cx="99" cy="40" rx="3.5" ry="2" fill="#e7b7bf" opacity="0.7"/>
+      </g>
+    </svg>
+  </div>
+  <script src="pet.js"></script>
+</body>
+</html>

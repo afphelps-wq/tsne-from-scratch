@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>Elephant Pet: API key</title>
+  <style>
+    body { font: 13px -apple-system, BlinkMacSystemFont, sans-serif; margin: 20px; color: #1d1d1f; background: #f5f5f7; }
+    label { display: block; font-weight: 600; margin-bottom: 6px; }
+    input { width: 100%; box-sizing: border-box; padding: 7px 8px; font: 12px ui-monospace, Menlo, monospace; border: 1px solid #c7c7cc; border-radius: 6px; }
+    p { color: #555; margin: 8px 0 14px; line-height: 1.4; }
+    .row { display: flex; gap: 8px; justify-content: flex-end; }
+    button { padding: 6px 14px; border-radius: 6px; border: 1px solid #c7c7cc; background: #fff; font: inherit; }
+    button.primary { background: #111; color: #fff; border-color: #111; }
+    .msg { min-height: 1.2em; color: #b00020; margin-top: 10px; }
+    .msg.ok { color: #1a7f37; }
+  </style>
+</head>
+<body>
+  <label for="key">Anthropic API key</label>
+  <input id="key" type="password" placeholder="sk-ant-..." autocomplete="off" spellcheck="false">
+  <p>Stored encrypted with your macOS Keychain. It is only ever sent to api.anthropic.com, never to the visualizer.</p>
+  <div class="row">
+    <button id="clear" type="button">Forget key</button>
+    <button id="save" type="button" class="primary">Save</button>
+  </div>
+  <div class="msg" id="msg"></div>
+  <script src="key.js"></script>
+</body>
+</html>
