@@ -195,6 +195,37 @@ export const ALGORITHMS = [
     ],
     ringLabel: 'Held out of training, placed by the network afterwards',
   },
+  {
+    id: 'zifa',
+    label: 'ZIFA',
+    worker: 'src/zifaWorker.js',
+    // The raw counts and the library sizes to normalize them with; pca50 only
+    // to score the result against the same data as the other tabs.
+    needs: ['counts2000', 'genes2000', 'pca50'],
+    intro: 'Most measurements in single-cell data are zero, and many of those zeros are molecules that were missed, not genes that were off. ZIFA is a linear model, like PCA, that allows for this: it works from the raw counts of 500 genes and treats each zero as a possible dropout, the more likely the less the gene is expressed.',
+    sliders: [
+      // The reference code stops after 100 iterations (20 in its block
+      // version) or when the parameters settle; this one when the
+      // log-likelihood does.
+      { id: 'maxIter', label: 'EM iterations (at most)', min: 10, max: 300, step: 10, default: 100 },
+    ],
+    // genes: the first 500 columns of counts2000.bin, the 500 most variable
+    // genes. k = 2 so that the latent space is the picture.
+    settings: { genes: 500, k: 2, tol: 1e-6, seed: 42 },
+    phases: {
+      'loading counts': 'Loading the count matrix...',
+      normalizing: 'Normalizing the counts...',
+      initializing: 'Fitting a starting model...',
+      EM: 'Running EM...',
+      scoring: 'Scoring the result...',
+    },
+    readouts: [
+      { id: 'iteration', label: 'Iteration', from: 'frame', field: 'iter', outOf: 'maxIter' },
+      { id: 'logLikelihood', label: 'Log-likelihood', from: 'frame', field: 'logLikelihood', digits: 0 },
+      { id: 'lambda', label: 'lambda', from: 'frame', field: 'lambda', digits: 4 },
+      { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
+    ],
+  },
 ];
 
 // findAlgorithm(id)
