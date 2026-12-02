@@ -42,6 +42,7 @@
   --border: 1px solid var(--color-border);
   --border-error: 1px solid var(--color-error-border);
   --focus-ring: 2px solid var(--color-accent);
+  --ring-swatch-border: 2px solid var(--color-muted);   /* the legend's picture of a ring-style point */
   --focus-ring-gap: 2px;
   --opacity-disabled: 0.5;
 
@@ -276,11 +277,18 @@ body {
    ========================================================================== */
 .controls-panel,
 .slider-list,
-.choice-list {
+.choice-list,
+.toggle-list {
   display: grid;
   gap: var(--space-4);
   align-content: start;
 }
+
+/* A list with nothing in it (a tab without choices, say) takes no room, so
+   it does not leave a double gap between its neighbors. */
+.slider-list:empty,
+.choice-list:empty,
+.toggle-list:empty { display: none; }
 
 .slider {
   display: grid;
@@ -383,6 +391,33 @@ body {
   cursor: default;
 }
 
+/* A toggle is a checkbox with its label, and a line under it that says what
+   ticking it does (the `toggles` list of an entry in src/algorithms.js). */
+.toggle {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.toggle-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-strong);
+  cursor: pointer;
+}
+
+.toggle-input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.toggle-hint {
+  margin: 0;
+  font-size: var(--font-size-small);
+  color: var(--color-muted);
+}
+
 .button-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -436,6 +471,21 @@ body {
   height: var(--swatch-size);
   border-radius: var(--radius-round);
   background: var(--swatch-color);
+}
+
+/* The legend's line for cells drawn as rings (the renderer's RING style). */
+.legend-ring {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-small);
+  color: var(--color-muted);
+}
+
+.legend-swatch-ring {
+  background: none;
+  border: var(--ring-swatch-border);
 }
 
 

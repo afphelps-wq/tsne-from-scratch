@@ -25,8 +25,12 @@
 //   choices   (optional) one entry per either/or choice, drawn as a row of
 //             buttons with one pressed in. `id` is the option's name; `default`
 //             is the value of the option that starts selected.
-//   settings  fixed options sent with every 'start', before the sliders' and
-//             choices' values (so a control of the same name would win).
+//   toggles   (optional) one entry per on/off option, drawn as a checkbox.
+//             `id` is the option's name (sent as true or false), `default`
+//             whether it starts ticked, `hint` (optional) a line under it.
+//   settings  fixed options sent with every 'start', before the sliders',
+//             choices' and toggles' values (so a control of the same name
+//             would win).
 //   phases    the text shown for each phase the worker reports while a run is
 //             going, in the order they happen. The pause button is enabled
 //             during these. The phases every worker shares ('paused', 'done',
@@ -52,6 +56,9 @@
 //                         the X axis
 //               marker    optional { iter, label }: a dashed vertical line
 //               label     text read by screen readers for the chart
+//   ringLabel (optional) what a cell drawn as a ring means, for the legend.
+//             A worker can restyle cells with a 'styles' message (one
+//             renderer STYLE per cell: dot, ring or hidden).
 
 // The text for the phases every worker can report, whatever the algorithm.
 export const SHARED_PHASES = {
@@ -145,6 +152,48 @@ export const ALGORITHMS = [
       { id: 'epoch', label: 'Epoch', from: 'frame', field: 'iter', outOf: 'nEpochs' },
       { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
     ],
+  },
+  {
+    id: 'scvis',
+    label: 'scvis',
+    worker: 'src/scvisWorker.js',
+    needs: ['pca50'],
+    intro: 'scvis trains a small neural network to squeeze each cell\'s 50 numbers into 2 and expand them back again, with t-SNE\'s cost added so that neighbors stay together. The picture is then a function, not a list of positions, so cells the network has never seen can be placed afterwards.',
+    sliders: [
+      // The paper trains for 500 epochs; one epoch here is 5 steps of 512 cells.
+      { id: 'epochs', label: 'Training epochs', min: 10, max: 500, step: 10, default: 150 },
+      {
+        id: 'tsneWeight', label: 't-SNE weight', min: 0, max: 100, step: 5, default: 50,
+        hints: [
+          { from: 0, text: '0 = no t-SNE term: a plain autoencoder' },
+          { from: 5, text: '50 = the paper\'s choice: the number of input dimensions' },
+        ],
+      },
+      { id: 'perplexity', label: 'Perplexity', min: 5, max: 50, step: 1, default: 10 },
+    ],
+    toggles: [
+      {
+        id: 'holdOut',
+        label: 'Map new cells',
+        default: false,
+        hint: 'Sets a random 10% of the cells aside. They are not trained on; when training ends the network places them, drawn as rings.',
+      },
+    ],
+    // The paper's minibatch size, learning rate and L2 penalty. backend is
+    // the TensorFlow.js backend to ask for; the worker falls back to 'cpu'.
+    settings: { seed: 42, batchSize: 512, learningRate: 0.01, l2: 0.001, backend: 'webgl' },
+    phases: {
+      building: 'Loading TensorFlow.js and building the model...',
+      training: 'Training the networks...',
+      scoring: 'Scoring the result...',
+    },
+    readouts: [
+      { id: 'epoch', label: 'Epoch', from: 'frame', field: 'iter', outOf: 'epochs' },
+      { id: 'elbo', label: 'ELBO', from: 'frame', field: 'elbo', digits: 1 },
+      { id: 'tsne', label: 't-SNE term', from: 'frame', field: 'tsne', digits: 3 },
+      { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
+    ],
+    ringLabel: 'Held out of training, placed by the network afterwards',
   },
 ];
 

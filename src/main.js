@@ -36,7 +36,7 @@
 // the tooltip's position (from the mouse) are handed to CSS as custom
 // properties: --swatch-color, --tooltip-x, --tooltip-y.
 
-import { createRenderer } from './renderer.js';
+import { createRenderer, STYLE } from './renderer.js';
 import { createKlChart } from './klChart.js';
 import { ALGORITHMS, SHARED_PHASES } from './algorithms.js';
 import { load } from './data.js';
@@ -67,9 +67,12 @@ const dom = {
   chart: document.querySelector('.kl-chart'),
   sliderList: document.querySelector('.slider-list'),
   choiceList: document.querySelector('.choice-list'),
+  toggleList: document.querySelector('.toggle-list'),
   pauseButton: document.querySelector('.pause-button'),
   restartButton: document.querySelector('.restart-button'),
   legendList: document.querySelector('.legend-list'),
+  legendRing: document.querySelector('.legend-ring'),
+  legendRingText: document.querySelector('.legend-ring-text'),
   tooltip: document.querySelector('.tooltip'),
 };
 
@@ -100,14 +103,17 @@ function newTab(config) {
     error: null,              // text for the error banner, or null
     positions: null,          // the last frame: Float32Array(2N)
     colors: null,             // Float32Array(3N), or null for the shared cell-type colors
+    styles: null,             // Uint8Array(N) of renderer STYLE values from the worker, or null: every cell a dot
     view: null,               // the camera when the tab was last on screen (renderer.getView())
     chart: null,              // its line chart (src/klChart.js), if the entry has one
     chartBacklog: [],         // chart points that arrived while the tab was hidden
     sliders: {},              // id -> { input, output, autoBox, hints, hint } for the generated controls
     choices: {},              // id -> the radio inputs of a generated choice, one per option
+    toggles: {},              // id -> the checkbox of a generated toggle
     sliderRows: [],           // the generated DOM, swapped into the panels when the tab is shown.
     choiceGroups: [],         //   The nodes themselves hold the values, so nothing is copied
-    readoutRows: [],          //   back and forth on a switch.
+    toggleRows: [],           //   back and forth on a switch.
+    readoutRows: [],
     readoutValues: {},        // readout id -> its <dd>
     restartTimer: null,       // pending debounced restart
     startWhenShown: false,    // a run was asked for while the tab was hidden
@@ -307,7 +313,7 @@ function start(tab) {
   tab.startWhenShown = false;
   tab.resumeWhenShown = false;
   tab.runId += 1;
-  tab.options = { ...tab.config.settings, ...sliderValues(tab), ...choiceValues(tab) };
+  tab.options = { ...tab.config.settings, ...sliderValues(tab), ...choiceValues(tab), ...toggleValues(tab) };
   // Until the worker reports its first phase the run counts as running, so
   // that leaving the tab in that moment still pauses it.
   tab.phase = 'starting';
@@ -318,6 +324,9 @@ function start(tab) {
   for (const readout of tab.config.readouts) tab.readoutValues[readout.id].textContent = BLANK;
   tab.chartBacklog.length = 0;
   if (tab.chart) tab.chart.reset();   // a new run: an empty chart
+  tab.styles = null;                  // a new run: every cell a plain dot again
+  renderer.setStyles(null);
+  showLegendRing(tab);
   renderer.setAutoFit(true);          // a new run: follow the data until the user takes over
   tab.worker.postMessage({ type: 'start', runId: tab.runId, ...tab.options });
 }
@@ -357,6 +366,15 @@ function onWorkerMessage(tab, message) {
         renderer.draw();
       }
       break;
+    case 'styles':
+      // How each cell is to be drawn from now on (dot, ring or hidden).
+      tab.styles = message.styles;
+      if (tab === active) {
+        renderer.setStyles(tab.styles);
+        renderer.draw();
+        showLegendRing(tab);
+      }
+      break;
     case 'metrics':
       setReadouts(tab, 'metrics', message);
       break;
@@ -377,11 +395,12 @@ function isRunning(tab) {
  *                 Controls                   *
  **********************************************/
 
-// Build a tab's sliders and choices from its registry entry. The nodes are
-// kept in the tab and swapped into the controls panel by show().
+// Build a tab's sliders, choices and toggles from its registry entry. The
+// nodes are kept in the tab and swapped into the controls panel by show().
 function buildControls(tab) {
   buildSliders(tab);
   buildChoices(tab);
+  buildToggles(tab);
 }
 
 // One slider (with its hint and its "Auto" checkbox, if it has them) per
@@ -501,6 +520,38 @@ function choiceValues(tab) {
 }
 
 
+// One checkbox per entry of the tab's `toggles` list, with a line of text
+// under it that says what ticking it does.
+function buildToggles(tab) {
+  for (const config of tab.config.toggles || []) {
+    const inputId = `toggle-${tab.config.id}-${config.id}`;
+    const input = element('input', 'toggle-input');
+    Object.assign(input, { id: inputId, type: 'checkbox', checked: config.default });
+    input.addEventListener('change', () => restartSoon(tab));
+    const label = element('label', 'toggle-label');
+    label.append(input, config.label);      // the checkbox inside its label: clicking the text ticks it
+
+    const row = element('div', 'toggle');
+    row.append(label);
+    if (config.hint) {
+      const hint = element('p', 'toggle-hint', config.hint);
+      hint.id = `${inputId}-hint`;
+      input.setAttribute('aria-describedby', hint.id);   // read out along with the checkbox
+      row.append(hint);
+    }
+    tab.toggles[config.id] = input;
+    tab.toggleRows.push(row);
+  }
+}
+
+// { holdOut: true }: whether each toggle is ticked.
+function toggleValues(tab) {
+  const values = {};
+  for (const [id, input] of Object.entries(tab.toggles)) values[id] = input.checked;
+  return values;
+}
+
+
 /**********************************************
  *          Readouts and the chart            *
  **********************************************/
@@ -583,12 +634,15 @@ function show(tab) {
   dom.readouts.replaceChildren(...tab.readoutRows);
   dom.sliderList.replaceChildren(...tab.sliderRows);
   dom.choiceList.replaceChildren(...tab.choiceGroups);
+  dom.toggleList.replaceChildren(...tab.toggleRows);
   showStatus(tab);
   showError(tab);
   showChart(tab);
 
-  // The shared plot: this tab's colors, last positions and camera.
+  // The shared plot: this tab's colors, styles, last positions and camera.
   if (cellColors) renderer.setColors(tab.colors || cellColors);
+  renderer.setStyles(tab.styles);
+  showLegendRing(tab);
   renderer.setPositions(tab.positions || NO_POINTS);
   if (tab.view) renderer.setView(tab.view);
   else renderer.setAutoFit(true);
@@ -649,6 +703,14 @@ function buildLegend({ labelNames, colors }) {
     item.append(element('span', 'legend-swatch'), element('span', 'legend-name', name));
     return item;
   }));
+}
+
+// The legend's line for cells drawn as rings: shown while the tab on screen
+// has any, with the text its registry entry gives for them (`ringLabel`).
+function showLegendRing(tab) {
+  const hasRings = Boolean(tab.styles && tab.config.ringLabel && tab.styles.includes(STYLE.RING));
+  dom.legendRing.classList.toggle('is-hidden', !hasRings);
+  dom.legendRingText.textContent = hasRings ? tab.config.ringLabel : '';
 }
 
 // Called by the renderer at most once per frame: the point under the mouse
