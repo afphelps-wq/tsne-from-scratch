@@ -108,6 +108,24 @@ test('start before any data is an error, not a crash', { ...NEEDS_TF, timeout: 6
   assert.match(seen.at(-1).message, /No data/);
 });
 
+// This test has to come before any run that succeeds: once the worker has
+// TensorFlow.js it keeps it.
+test('if TensorFlow.js cannot be loaded, the run ends with a message that says so, and a later run can try again', { ...NEEDS_TF, timeout: 60000 }, async () => {
+  cursor = inbox.length;
+  sendData();
+  delete globalThis.tf;                               // as in a browser: the worker must import it from the CDN,
+  send(startMsg(200));                                // which Node cannot do, like a browser that is offline
+  const seen = await readUntil(isError);
+  globalThis.tf = tf;
+  assert.equal(seen.at(-1).runId, 200);
+  assert.match(seen.at(-1).message, /^Could not load TensorFlow\.js from cdn\.jsdelivr\.net, which the scvis tab needs/);
+  assert.deepEqual(seen.filter((m) => m.type === 'status').map((m) => m.phase), ['building'], 'it failed while building, before any training');
+
+  send(startMsg(201, { epochs: 1 }));                 // "Restart", with the library reachable again
+  const retry = await readUntil(isPhase('done'));
+  assert.equal(retry.findLast((m) => m.type === 'frame').iter, 1);
+});
+
 test('a full run reports every phase, one frame per epoch with its losses, and a score', { ...NEEDS_TF, timeout: 120000 }, async () => {
   cursor = inbox.length;
   const tensorsBefore = tf.memory().numTensors;
