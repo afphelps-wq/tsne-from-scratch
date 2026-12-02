@@ -162,8 +162,8 @@ async function normalized(control, N, genes) {
 
 // What the fitted lambda means, in a sentence: the dropout probability
 // (dropoutProbability in zifa.js, paper Eq. 3) of a gene at the median
-// non-zero expression level. While that function is a stub the sentence is
-// simply left out: nothing else needs it.
+// non-zero expression level. If that function is ever a stub again the
+// sentence is simply left out: nothing else needs it.
 function dropoutNote(Y, lambda) {
   try {
     const sorted = Float64Array.from(Y.values).sort();

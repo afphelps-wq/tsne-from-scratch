@@ -32,7 +32,7 @@
  *
  *   normalizeCounts     raw counts -> Y = log2(1 + counts per 10,000), sparse
  *   initParams          starting A, mu, sigma^2 (plain factor analysis) and lambda (from the zero fractions)
- *   dropoutProbability  exp(-lambda x^2)                                     (YOU WRITE)
+ *   dropoutProbability  exp(-lambda x^2)
  *   eStep               E[z], E[z z^T] per cell; sums of E[x], E[x^2], E[x z] over the zeros
  *   mStep               closed-form A, mu, sigma^2; then updateLambda
  *   updateLambda        the one parameter with no closed form                (YOU WRITE)
@@ -388,8 +388,8 @@ function orthonormalize(V, K, G) {
 // squared error summed over genes, to each gene's observed fraction of zeros
 // (paper Section 1.5). This is the model's dropout curve (Eq. 3) evaluated at
 // a gene's typical expression; the formula is written out here, and not taken
-// from dropoutProbability, so that a start exists while that function is
-// still a stub. One-dimensional Gauss-Newton with step halving, from 0.05.
+// from dropoutProbability, because its derivative is needed alongside it.
+// One-dimensional Gauss-Newton with step halving, from 0.05.
 // O(G) per step.
 function fitInitialLambda(nonZeroMean, count, N) {
   const G = count.length;
@@ -438,7 +438,9 @@ function fitInitialLambda(nonZeroMean, count, N) {
  *            3. The dropout model            *
  **********************************************/
 
-// dropoutProbability(x, lambda)                                      (YOU WRITE)
+// dropoutProbability(x, lambda)
+// (Originally marked "YOU WRITE" for the author. Implemented by Claude on
+// 2026-12-02 at the author's request.)
 // What it is for: the one assumption that makes ZIFA different from factor
 //   analysis. If a gene's true (log) expression in a cell is x, how likely is
 //   it that the measurement comes out as 0 anyway?
@@ -452,9 +454,9 @@ function fitInitialLambda(nonZeroMean, count, N) {
 // Used by: the worker, to say in the status panel what the fitted lambda
 //   means for a typical gene. The EM steps below do not call it (they need
 //   lambda only through the combinations 1 / (1 + 2 lambda sigma^2) and
-//   log(1 - exp(-lambda y^2))), so the tab runs while this is a stub.
+//   log(1 - exp(-lambda y^2))).
 export function dropoutProbability(x, lambda) {
-  throw new Error('TODO: implement');
+  return Math.exp(-lambda * x * x);       // Eq. 3. x * x, so +x and -x drop out alike
 }
 
 

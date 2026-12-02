@@ -21,7 +21,6 @@ import { mulberry32, randn } from '../src/tsne.js';
 // fail, and node --test reports a failing todo test without counting it as a
 // failure. Once a function is written and its tests pass, delete its TODO
 // from each of them.
-const TODO_DROPOUT = { todo: 'dropoutProbability is still a stub in src/zifa.js' };
 const TODO_LAMBDA = { todo: 'updateLambda is still a stub in src/zifa.js' };
 
 // Is updateLambda still the stub? Only used to skip the one test that checks
@@ -335,10 +334,10 @@ test('factorAnalysis climbs from its start to a fixed point, and reports the Gau
 
 
 /**********************************************
- *      dropoutProbability (YOU WRITE)        *
+ *             dropoutProbability             *
  **********************************************/
 
-test('dropoutProbability is exp(-lambda x^2): 1 at x = 0, falling as |x| grows', TODO_DROPOUT, () => {
+test('dropoutProbability is exp(-lambda x^2): 1 at x = 0, falling as |x| grows', () => {
   assert.equal(dropoutProbability(0, 0.3), 1);
   close(dropoutProbability(2, 0.1), Math.exp(-0.4), 1e-15);
   close(dropoutProbability(-2, 0.1), Math.exp(-0.4), 1e-15, 'x and -x drop out alike');
@@ -347,7 +346,7 @@ test('dropoutProbability is exp(-lambda x^2): 1 at x = 0, falling as |x| grows',
   assert.ok(dropoutProbability(2, 0.1) > dropoutProbability(2, 0.5), 'a larger lambda drops less');
 });
 
-test('dropoutProbability predicts the zero fraction of data simulated from the model', TODO_DROPOUT, () => {
+test('dropoutProbability predicts the zero fraction of data simulated from the model', () => {
   // One gene, no latent structure: x ~ Normal(2, 0.5^2), dropped with exp(-lambda x^2).
   const rng = mulberry32(8);
   const lambda = 0.2, draws = 40000;
