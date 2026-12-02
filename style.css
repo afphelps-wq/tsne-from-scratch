@@ -335,6 +335,114 @@ html { scroll-behavior: smooth; }               /* a link to a section glides th
 
 
 /* ==========================================================================
+   Sections under the playground: "How it works" (four numbered step cards,
+   two by two) and "Results" (three stat tiles).
+   ========================================================================== */
+.section { padding-top: var(--space-8); }
+
+.section-title {
+  margin: 0 0 var(--space-5);
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-strong);
+  line-height: var(--line-height-title);
+  letter-spacing: -0.02em;
+}
+
+.steps,
+.stats {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 820px) {
+  .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.steps .card,
+.stats .card { margin-bottom: 0; }    /* the grid's gap spaces them */
+
+.step-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.step-number,
+.step-title,
+.stat-label {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-label);
+  font-weight: var(--font-weight-strong);
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+}
+
+.step-number {                  /* "01" in a small outlined square */
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: var(--border-strong);
+  border-radius: var(--radius-swatch);
+  letter-spacing: 0;
+}
+
+.step-title { margin: 0; }
+
+.step-line { font-weight: var(--font-weight-strong); }
+
+/* A formula: mono, on a white inset. A long one wraps (on a phone there is
+   no room for it on one line, and a box that scrolls sideways would have to
+   be reachable by keyboard too). */
+.formula {
+  padding: var(--space-3);
+  background: var(--plot-background);
+  border: var(--border);
+  border-radius: var(--radius-small);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-small);
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+
+.formula sub,
+.formula sup { line-height: 0; }   /* indices do not push the lines apart */
+
+/* Where the author's prose goes. Until something is written in it, it takes no room. */
+.step-prose { color: var(--color-muted); }
+.step-prose:empty { display: none; }
+
+.section-prose {
+  max-width: var(--measure);
+  margin: var(--space-4) 0 0;
+}
+
+.stat-label {
+  margin: 0 0 var(--space-2);
+  color: var(--color-muted);
+}
+
+.stat-value {
+  margin: 0 0 var(--space-2);
+  font-family: var(--font-mono);
+  font-size: calc(var(--font-size-hero) / 2);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.stat-caption {
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.section-actions { margin: var(--space-5) 0 0; }
+
+
+/* ==========================================================================
    About page (about.html): one column of cards, as wide as a line of prose
    reads well. .card is the playground's card for content that is not the
    app: a lighter surface, an outline, a mono label for a title.
@@ -1455,6 +1563,19 @@ a {
 
 /* The first column is names, not numbers. */
 .metrics-table th:first-child { text-align: left; }
+
+/* On a phone the four columns have to fit the window: smaller type, no
+   tracking, tighter cells. (Otherwise the table would scroll sideways inside
+   its box.) */
+@media (max-width: 479px) {
+  .metrics-table {
+    font-size: var(--font-size-chart);
+    letter-spacing: 0;
+  }
+
+  .metrics-table th,
+  .metrics-table td { padding: var(--space-2) var(--space-1); }
+}
 
 /* The "(k = 10)" under a column's name, on a line of its own. */
 .metrics-unit {

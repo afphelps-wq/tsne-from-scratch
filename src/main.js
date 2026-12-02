@@ -242,7 +242,10 @@ async function init() {
     active.worker.postMessage({ type: active.phase === 'paused' ? 'resume' : 'pause' });
   });
 
-  window.addEventListener('hashchange', () => activate(tabFromHash()));
+  window.addEventListener('hashchange', () => {
+    activate(tabFromHash());
+    revealTab();
+  });
   const first = tabFromHash();
   activate(first);                                   // the tab's controls appear at once, before any download
 
@@ -326,6 +329,17 @@ function selectTabButton(selected) {
     button.tabIndex = button === selected ? 0 : -1;
   }
   dom.tabPanel.setAttribute('aria-labelledby', selected.id);
+}
+
+// A link elsewhere on the page can name a tab (the Results section's
+// "Compare all four" is index.html#compare). The tab is opened by the
+// hashchange above; this brings the playground into view if the link was
+// followed from a part of the page where the tab bar cannot be seen.
+function revealTab() {
+  const id = location.hash.slice(1);
+  if (id !== COMPARE.id && !tabs.has(id)) return;    // a section link: the browser scrolls to it by itself
+  const { top, bottom } = dom.tabBar.getBoundingClientRect();
+  if (bottom < 0 || top > window.innerHeight) dom.tabBar.scrollIntoView({ block: 'start' });
 }
 
 // The tab the URL names (an algorithm's state, or COMPARE); the first tab

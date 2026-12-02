@@ -270,7 +270,7 @@ test('8. at 375 px the whole upload flow works, with no sideways scrolling', asy
   await chooseFiles(page, COUNTS_CSV);
   await expectNoSidewaysScroll(page);
   // Every step is on screen, one under the other.
-  for (const title of ['1. Files', '2. Preview', '3. Labels', '4. Size']) await expect(dialog(page).getByRole('heading', { name: title })).toBeVisible();
+  for (const title of ['01 Files', '02 Preview', '03 Labels', '04 Size']) await expect(dialog(page).getByRole('heading', { name: title })).toBeVisible();
   await dialog(page).getByRole('radio', { name: 'No labels: cluster with k-means' }).check();
   await dialog(page).getByLabel('Number of groups (k)').fill('5');
   await dialog(page).getByLabel('Number of groups (k)').dispatchEvent('change');
@@ -325,4 +325,25 @@ test('10. the About page: its five cards, the same top bar and footer, and the w
   // Back to the playground: the app is there and starts.
   await page.getByRole('contentinfo').getByRole('link', { name: 'Playground' }).click();
   await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
+});
+
+test('11. How it works and Results: four steps, three numbers, and a link that opens the Compare tab', async ({ page }) => {
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'How it works' }).click();
+  await expect(page.locator('#how')).toBeInViewport();
+  await expect(page.locator('#how .step-number')).toHaveText(['01', '02', '03', '04']);
+  await expect(page.locator('#how .step-title')).toHaveText(['Similarities (P)', 'Map (Q)', 'Gradient', 'Exaggeration']);
+  await expect(page.locator('#how .formula')).toHaveCount(4);
+
+  // The numbers of the Results tiles are the ones the app reports for the built-in data.
+  await expect(page.locator('#results .stat-label')).toHaveText(['KL divergence', 'Trustworthiness', 'Tests passing']);
+  await expect(page.locator('#results .stat-value').nth(1)).toHaveText('0.898');
+
+  // From the bottom of the page, "Compare all four" opens that tab and brings it into view.
+  await page.getByRole('tab', { name: 't-SNE', exact: true }).click();
+  await page.getByRole('link', { name: /Compare all four/ }).click();
+  await expect(page.getByRole('tab', { name: 'Compare' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.tab-bar')).toBeInViewport();
+  await expectNoSidewaysScroll(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expectNoSidewaysScroll(page);
 });
