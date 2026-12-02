@@ -261,8 +261,11 @@ test('7. "Back to PBMC3k" restores the built-in data: t-SNE ends at trustworthin
 
   expect(await runTab(page, 't-SNE')).toBe('Done');
   await expect(readout(page, 'Trustworthiness')).toHaveText('0.898 (k = 10)');
+  await expect(readout(page, 'Neighbors kept')).toHaveText('0.208 (k = 10)');
   await expect(page.locator('.legend-title')).toHaveText('Cell types');
   await expect(page.locator('.color-by')).toBeHidden();
+  // The built-in data has no label column to choose, but it can be colored by neighbor preservation.
+  await expect(page.locator('.legend-panel').getByRole('checkbox', { name: 'Color by neighbor preservation' })).not.toBeChecked();
 });
 
 test('8. at 375 px the whole upload flow works, with no sideways scrolling', async ({ page }) => {
@@ -346,5 +349,70 @@ test('11. How it works and Results: four steps, three numbers, and a link that o
   await expect(page.locator('.tab-bar')).toBeInViewport();
   await expectNoSidewaysScroll(page);
   await page.setViewportSize({ width: 375, height: 812 });
+  await expectNoSidewaysScroll(page);
+});
+
+test('12. "Color by neighbor preservation" on a tab: the readout, the scale in the legend, and one answer shared with the Compare tab', async ({ page }) => {
+  await chooseFiles(page, COUNTS_CSV);
+  await load(page);
+  expect(await runTab(page, 't-SNE')).toBe('Done');
+
+  // Every tab's second score: the mean share of its neighbors a cell kept.
+  const kept = await readout(page, 'Neighbors kept').textContent();
+  expect(kept).toMatch(/^[01]\.\d{3} \(k = 10\)$/);
+  const mean = kept.split(' ')[0];
+
+  const legend = page.locator('.legend-panel');
+  const box = legend.getByRole('checkbox', { name: 'Color by neighbor preservation' });
+  const canvas = page.locator('.plot-canvas');
+  await expect(box).not.toBeChecked();
+  await expect(legend.locator('.legend-title')).toHaveText('cell_type');
+  await expect(legend.locator('.legend-list')).toBeVisible();
+  await expect(legend.locator('.preservation-legend')).toBeHidden();
+  const picture = await canvas.screenshot();
+  const height = (await legend.boundingBox()).height;
+
+  // Ticked: other colors, the scale in place of the list, and nothing runs again.
+  await box.check();
+  await expect(legend.locator('.legend-title')).toHaveText(`Neighbors kept (mean ${mean})`);
+  await expect(legend.locator('.preservation-legend')).toBeVisible();
+  await expect(legend.locator('.preservation-legend')).toHaveText(/^0 of 10 kept\s*all 10 kept$/);
+  await expect(legend.locator('.legend-list')).toBeHidden();
+  await expect(canvas).toHaveAttribute('aria-label', 'Animated t-SNE plot of the cells, colored by neighbor preservation');
+  expect(Buffer.compare(await canvas.screenshot(), picture), 'the picture is drawn in other colors').not.toBe(0);
+  expect((await legend.boundingBox()).height, 'the legend panel keeps its height, so the page does not move').toBe(height);
+  await expect(page.locator('.status-text')).toHaveText('Done');
+  await expect(readout(page, 'Iteration')).toHaveText('1000 / 1000');
+
+  // A new run has no scores until it ends: the labels come back meanwhile,
+  // with a line that says why, and the scale returns by itself. (The run is
+  // short, so what the line said is recorded as it happens.)
+  await page.evaluate(() => {
+    window.waitingLines = [];
+    const line = document.querySelector('.legend-wait');
+    const record = () => { if (!line.classList.contains('is-swapped-out')) window.waitingLines.push(`${document.querySelector('.legend-title').textContent} | ${line.textContent}`); };
+    new MutationObserver(record).observe(line, { attributes: true, childList: true, characterData: true, subtree: true });
+  });
+  await page.getByRole('button', { name: 'Restart' }).click();
+  await expect(readout(page, 'Neighbors kept')).toHaveText('–');
+  await expect(page.locator('.status-text')).toHaveText('Done', { timeout: RUN_TIMEOUT });
+  expect(await page.evaluate(() => window.waitingLines[0])).toBe("cell_type | The colors change when this tab's run has finished and been scored.");
+  await expect(box).toBeChecked();
+  await expect(legend.locator('.legend-title')).toHaveText(`Neighbors kept (mean ${mean})`);   // the same seed: the same picture
+  await expect(legend.locator('.legend-wait')).toBeHidden();
+
+  // The Compare tab's checkbox is the same setting, both ways.
+  await page.getByRole('tab', { name: 'Compare' }).click();
+  const compareBox = page.locator('.compare-view').getByRole('checkbox', { name: 'Color by neighbor preservation' });
+  await expect(compareBox).toBeChecked();
+  await expect(page.locator('.ramp-legend')).toBeVisible();
+  await compareBox.uncheck();
+  await page.getByRole('tab', { name: 't-SNE', exact: true }).click();
+  await expect(box).not.toBeChecked();
+  await expect(legend.locator('.legend-title')).toHaveText('cell_type');
+  await expect(legend.locator('.legend-list')).toBeVisible();
+  await expect(canvas).toHaveAttribute('aria-label', 'Animated t-SNE plot of the cells, colored by cell_type');
+  expect((await legend.boundingBox()).height).toBe(height);
+
   await expectNoSidewaysScroll(page);
 });
