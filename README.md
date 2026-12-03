@@ -1,4 +1,6 @@
-# t-SNE from scratch
+# Cellscape
+
+_t-SNE from scratch, with UMAP, scvis and ZIFA._
 
 ## What it does
 
