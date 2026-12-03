@@ -117,8 +117,10 @@ Written by `prep/make_3d_reference.py` from `pca50.bin` and the 600 cells listed
 | `tsne.settings` | `TSNE(n_components=3, perplexity=30, init='pca', method='exact', random_state=0, learning_rate='auto')`, and the scikit-learn version |
 | `tsne.kl` | scikit-learn's final KL divergence |
 | `tsne.trustworthiness` | `trustworthiness(X[indices], embedding, n_neighbors=10)` |
+| `umap.settings` | `umap.UMAP(n_components=3, n_neighbors=15, min_dist=0.1, random_state=0)`, and the umap-learn version |
+| `umap.trustworthiness` | The same score for umap-learn's 3D layout |
 
-`test/tsneND.test.js` checks that `src/tsneND.js` in 3D, started from PCA, reaches a trustworthiness within 0.02 of scikit-learn's. The pictures themselves are not compared: different optimizers reach different, equally good layouts.
+`test/tsneND.test.js` checks that `src/tsneND.js` in 3D, started from PCA, reaches a trustworthiness within 0.02 of scikit-learn's; `test/umap3d.test.js` does the same for `src/umap.js` with `nComponents: 3` against umap-learn. The pictures themselves are not compared: different optimizers reach different, equally good layouts.
 
 ## Checks the prep script must pass
 

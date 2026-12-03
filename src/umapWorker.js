@@ -9,8 +9,9 @@
 //     { type: 'data', n, d, values }
 //         values: Float32Array(n * d), the contents of data/pca50.bin. Sent once.
 //     { type: 'start', runId, nNeighbors, minDist, nEpochs, seed,
-//       spread, negativeSampleRate, learningRate }
+//       spread, negativeSampleRate, learningRate, dims }
 //         Anything left out takes umap-learn's default (DEFAULTS in umap.js).
+//         dims: 2 (the default) or 3, the layout's n_components.
 //
 //   worker -> page
 //     { type: 'status', runId, phase, progress, note }
@@ -20,10 +21,9 @@
 //         note: sent with 'init' if the spectral start did not converge and
 //               the layout starts from PCA instead
 //     { type: 'frame', runId, iter, positions, dims }
-//         dims: 2 or 3, the number of coordinates per cell. positions holds
-//         dims numbers per cell, interleaved [x0, y0, (z0), x1, ...]. This
-//         worker posts dims: 2 (a third dimension comes later in the series;
-//         see "Frames" in data/README.md).
+//         dims: 2 or 3, as asked for on 'start'. positions holds dims
+//         numbers per cell, interleaved [x0, y0, (z0), x1, ...] (see
+//         "Frames" in data/README.md).
 //         iter: epochs done. Frame 0 is the starting layout, then one frame
 //         per epoch. positions: Float32Array(dims * n), transferred.
 //     { type: 'metrics', runId, trustworthiness, k }
@@ -89,19 +89,20 @@ async function run(options, control) {
   // Phase 'init': the starting layout.
   control.status('init');
   if (!(await control.checkpoint())) return;
-  const spectral = spectralInit(graph, N, settings.seed);
+  const dims = settings.dims;
+  const spectral = spectralInit(graph, N, settings.seed, dims);
   let Y = spectral.Y;
   if (!spectral.converged) {
-    Y = pcaInit(X, settings.seed);
+    Y = pcaInit(X, settings.seed, dims);
     // Said in the status panel: the picture will start from a different
     // place than the reader of the UMAP paper would expect.
     control.status('init', null,
-      `The spectral start did not converge in ${spectral.steps} steps, so the layout starts from the first two principal components instead.`);
+      `The spectral start did not converge in ${spectral.steps} steps, so the layout starts from the first ${dims === 3 ? 'three' : 'two'} principal components instead.`);
   }
-  rescaleToBox(Y);
+  rescaleToBox(Y, dims);
 
   // Phase 'optimizing': one epoch per slice, one frame per epoch.
-  const state = makeOptimizerState(graph, Y, { a, b, ...settings });
+  const state = makeOptimizerState(graph, Y, { a, b, ...settings, nComponents: dims });
   control.status('optimizing');
   postFrame(control, state);                // the starting layout
   if (!(await control.checkpoint())) return;
@@ -111,7 +112,7 @@ async function run(options, control) {
     if (!(await control.checkpoint())) return;
   }
 
-  await score(control, X, Y);
+  await score(control, X, Y, dims);
 }
 
 // The options of a 'start' message with the defaults filled in, checked.
@@ -138,6 +139,8 @@ function checkSettings(options, N) {
     throw new RangeError(`learning_rate must be a positive number, got ${learningRate}`);
   }
   if (!Number.isInteger(seed)) throw new RangeError(`seed must be an integer, got ${seed}`);
+  settings.dims = options.dims === undefined ? 2 : options.dims;
+  if (settings.dims !== 2 && settings.dims !== 3) throw new RangeError(`dims must be 2 or 3, got ${JSON.stringify(settings.dims)}`);
   return settings;
 }
 
@@ -191,15 +194,16 @@ function cellScales(distances, nNeighbors, N) {
 // and transferring the copy's buffer hands it to the page without a second copy.
 function postFrame(control, state) {
   const positions = new Float32Array(state.Y);
-  control.post({ type: 'frame', iter: state.epoch, positions, dims: 2 }, [positions.buffer]);
+  control.post({ type: 'frame', iter: state.epoch, positions, dims: state.dims }, [positions.buffer]);
 }
 
 // The scores of the finished picture, exactly as worker.js scores t-SNE: the
 // shared scoreAndReport of src/metrics.js, on the full data, at k = 10.
-async function score(control, X, Y) {
+async function score(control, X, Y, dims = 2) {
   control.status('scoring');
   if (!(await control.checkpoint())) return;
   await scoreAndReport(X, Y, {
+    dims,
     checkpoint: () => control.checkpoint(),
     post: (message, transfer) => control.post(message, transfer),
   });
