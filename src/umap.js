@@ -521,8 +521,13 @@ export function findAB(spread = DEFAULTS.spread, minDist = DEFAULTS.minDist) {
 //   |coordinate| is 10, and add normal noise of standard deviation 0.0001 so
 //   that no two points start at exactly the same spot.
 // Input:  graph = { rows, cols, weights } from fuzzyGraph; N = number of
-//         cells; seed = integer for the start vectors and the noise.
-// Output: { Y: Float64Array(2N), converged, steps, residual }
+//         cells; seed = integer for the start vectors and the noise;
+//         nComponents = 2 (x, y) or 3 (x, y, z): how many eigenvectors,
+//         the smallest non-trivial ones, in order. (umap-learn: n_components
+//         + 1 eigenvectors, the first, trivial one dropped.)
+// Output: { Y: Float64Array(nComponents * N), converged, steps, residual }
+//         With nComponents = 2, exactly what it was before 3D existed: the
+//         same searches, drawing the same random numbers.
 //         converged false means an eigenvector was not found within its
 //         budget of LANCZOS_MAX_STEPS steps; Y is then only the best estimate
 //         so far, and the caller should start from pcaInit instead (runUMAP
@@ -532,10 +537,10 @@ export function findAB(spread = DEFAULTS.spread, minDist = DEFAULTS.minDist) {
 //         the basis orthogonal). Memory O(M N) for the basis, M = the step
 //         budget: 300 x N doubles = 6 MB at N = 2,638, allocated once and
 //         used by both searches. Typically m is 30 to 100 here.
-export function spectralInit(graph, N, seed) {
+export function spectralInit(graph, N, seed, nComponents = 2) {
   const { rows, cols, weights } = graph;
   const E = weights.length;
-  const DIM = 2;                                // eigenvectors wanted
+  const DIM = checkComponents(nComponents);     // eigenvectors wanted
 
   // 1 / sqrt(degree) for every vertex, and the entries of S for every edge.
   const invSqrtDegree = new Float64Array(N);
@@ -582,10 +587,10 @@ export function spectralInit(graph, N, seed) {
     if (!found.converged) converged = false;
   }
 
-  const Y = new Float64Array(2 * N);
+  const Y = new Float64Array(DIM * N);
   for (let c = 0; c < DIM; c++) {
     const from = (1 + c) * N;                   // c = 0: largest eigenvalue of S = smallest non-trivial of L
-    for (let i = 0; i < N; i++) Y[2 * i + c] = known[from + i];
+    for (let i = 0; i < N; i++) Y[DIM * i + c] = known[from + i];
   }
   scaleAndJitter(Y, rng);
   return { Y, converged, steps, residual };
@@ -709,21 +714,34 @@ function largestEigenvector(rows, cols, S, N, known, count, rng, work) {
   return { converged, steps, residual };
 }
 
-// pcaInit(X, seed)
+// pcaInit(X, seed, nComponents)
 // What it is for: the fallback start when spectralInit does not converge.
-//   The data is already PCA coordinates, so its first two columns are PC1 and
-//   PC2: use them as x and y, scaled and jittered the same way as the
-//   spectral start (umap-learn does the same for init='pca').
-// Input:  X = N rows with at least 2 columns; seed = integer for the noise.
-// Output: Float64Array(2N).
-// Cost:   O(N) time and memory.
-export function pcaInit(X, seed) {
+//   The data is already PCA coordinates, so its first nComponents columns
+//   are PC1, PC2 (and PC3): use them as x, y (and z), scaled and jittered the
+//   same way as the spectral start (umap-learn does the same for init='pca').
+// Input:  X = N rows with at least nComponents columns; seed = integer for
+//         the noise; nComponents = 2 or 3.
+// Output: Float64Array(nComponents * N).
+// Cost:   O(N * nComponents) time and memory.
+export function pcaInit(X, seed, nComponents = 2) {
   const N = X.length;
-  if (X[0].length < 2) throw new RangeError(`a PCA start needs at least 2 columns, and the data has ${X[0].length}`);
-  const Y = new Float64Array(2 * N);
-  for (let i = 0; i < N; i++) { Y[2 * i] = X[i][0]; Y[2 * i + 1] = X[i][1]; }
+  const dims = checkComponents(nComponents);
+  if (X[0].length < dims) throw new RangeError(`a PCA start needs at least ${dims} columns, and the data has ${X[0].length}`);
+  const Y = new Float64Array(dims * N);
+  for (let i = 0; i < N; i++) for (let c = 0; c < dims; c++) Y[dims * i + c] = X[i][c];
   scaleAndJitter(Y, mulberry32(seed));
   return Y;
+}
+
+// checkComponents(nComponents)
+// What it is for: the numbers of dimensions this page can draw: 2 or 3.
+//   (umap-learn takes any n_components; a picture cannot.)
+// Output: nComponents, or throws a RangeError. O(1).
+export function checkComponents(nComponents) {
+  if (nComponents !== 2 && nComponents !== 3) {
+    throw new RangeError(`n_components must be 2 or 3, got ${JSON.stringify(nComponents)}`);
+  }
+  return nComponents;
 }
 
 // umap-learn's noisy_scale_coords: one scale factor for the whole layout so
@@ -739,21 +757,21 @@ function scaleAndJitter(Y, rng) {
 // rescaleToBox(Y)
 // What it is for: the last thing umap-learn does to a start layout before
 //   optimizing (simplicial_set_embedding, compatibility layout):
-//       y = 10 x (y - min) / (max - min),   for the x column and the y column separately
-//   so every start, spectral or PCA, fills the square from 0 to 10. The
-//   optimizer's forces are tuned for distances of that size.
-// Input:  Y = Float64Array(2N), changed in place.
+//       y = 10 x (y - min) / (max - min),   for every column separately
+//   so every start, spectral or PCA, fills the square (or cube) from 0 to
+//   10. The optimizer's forces are tuned for distances of that size.
+// Input:  Y = Float64Array(dims * N), changed in place; dims = 2 or 3.
 // Output: the same Y.
-// Cost:   O(N) time, no memory.
-export function rescaleToBox(Y) {
-  for (let axis = 0; axis < 2; axis++) {
+// Cost:   O(N * dims) time, no memory.
+export function rescaleToBox(Y, dims = 2) {
+  for (let axis = 0; axis < dims; axis++) {
     let low = Infinity, high = -Infinity;
-    for (let t = axis; t < Y.length; t += 2) {
+    for (let t = axis; t < Y.length; t += dims) {
       if (Y[t] < low) low = Y[t];
       if (Y[t] > high) high = Y[t];
     }
     const scale = high > low ? 10 / (high - low) : 0;   // a column that is one value collapses to 0
-    for (let t = axis; t < Y.length; t += 2) Y[t] = (Y[t] - low) * scale;
+    for (let t = axis; t < Y.length; t += dims) Y[t] = (Y[t] - low) * scale;
   }
   return Y;
 }
@@ -872,9 +890,10 @@ function tridiagonalEigen(d, e, n, Z, zRows) {
 //   period, negativeSampleRate times shorter, so on average every use of an
 //   edge comes with negativeSampleRate of them.
 // Input:  graph = { n, rows, cols, weights } from fuzzyGraph.
-//         Y     = Float64Array(2N) start layout (rescaleToBox already
+//         Y     = Float64Array(dims * N) start layout (rescaleToBox already
 //                 applied). The optimizer moves it in place.
-//         options = { a, b, nEpochs, negativeSampleRate, learningRate, seed }
+//         options = { a, b, nEpochs, negativeSampleRate, learningRate, seed,
+//                     nComponents }; nComponents = dims, 2 or 3.
 // Output: the state object described by its fields below.
 // Cost:   O(E) time and memory (four doubles per edge).
 export function makeOptimizerState(graph, Y, {
@@ -883,7 +902,9 @@ export function makeOptimizerState(graph, Y, {
   negativeSampleRate = DEFAULTS.negativeSampleRate,
   learningRate = DEFAULTS.learningRate,
   seed = DEFAULTS.seed,
+  nComponents = 2,
 } = {}) {
+  checkComponents(nComponents);
   const E = graph.weights.length;
   let largest = 0;
   for (let e = 0; e < E; e++) if (graph.weights[e] > largest) largest = graph.weights[e];
@@ -910,6 +931,7 @@ export function makeOptimizerState(graph, Y, {
     // negative samples do not replay the numbers spectralInit drew.
     rng: mulberry32((seed ^ 0x9e3779b9) >>> 0),
     epoch: 0,                                           // epochs done so far
+    dims: nComponents,                                  // coordinates per cell in Y
   };
 }
 
@@ -952,6 +974,7 @@ export function makeOptimizerState(graph, Y, {
 //         about 19,000 attractive and 96,000 repulsive updates per epoch at
 //         N = 2,638, one Math.pow each. No allocation.
 export function optimizeEpoch(state) {
+  if (state.dims === 3) { optimizeEpoch3(state); return; }   // 2D below is the code it always was
   const {
     Y, n: N, head, tail,
     epochsPerSample, epochOfNextSample, epochsPerNegativeSample, epochOfNextNegativeSample,
@@ -1016,6 +1039,68 @@ export function optimizeEpoch(state) {
   state.epoch = epoch + 1;
 }
 
+// optimizeEpoch3(state)
+// What it is for: optimizeEpoch for a 3D layout. The same updates, edge for
+//   edge and sample for sample, with a third coordinate in every distance and
+//   every move: the forces depend on the distance only, so nothing else
+//   changes (umap-learn's loop is the same for any n_components). The a, b
+//   curve, the schedule of samples, the negative sampling and the clip to
+//   [-4, 4] per component are untouched. It draws the same random numbers in
+//   the same order as the 2D version.
+// Input:  state from makeOptimizerState with nComponents 3. Changed in place.
+// Output: nothing.
+// Cost:   as optimizeEpoch, plus a third coordinate per update.
+function optimizeEpoch3(state) {
+  const {
+    Y, n: N, head, tail,
+    epochsPerSample, epochOfNextSample, epochsPerNegativeSample, epochOfNextNegativeSample,
+    a, b, rng,
+  } = state;
+  const E = head.length;
+  const epoch = state.epoch;
+  const alpha = state.learningRate * (1 - epoch / state.nEpochs);
+  const attractScale = -2 * a * b;
+  const repelScale = 2 * GAMMA * b;
+  const clip = (g) => (g > CLIP ? CLIP : g < -CLIP ? -CLIP : g);
+
+  for (let e = 0; e < E; e++) {
+    if (epochOfNextSample[e] > epoch) continue;
+    const negatives = Math.floor((epoch - epochOfNextNegativeSample[e]) / epochsPerNegativeSample[e]);
+
+    for (let direction = 0; direction < 2; direction++) {
+      const i = 3 * (direction === 0 ? head[e] : tail[e]);
+      const j = 3 * (direction === 0 ? tail[e] : head[e]);
+
+      // --- attraction along the edge ---
+      let dx = Y[i] - Y[j], dy = Y[i + 1] - Y[j + 1], dz = Y[i + 2] - Y[j + 2];
+      let d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > 0) {
+        const powB = Math.pow(d2, b);
+        const coefficient = (attractScale * powB) / (d2 * (a * powB + 1));
+        const gx = clip(coefficient * dx), gy = clip(coefficient * dy), gz = clip(coefficient * dz);
+        Y[i] += gx * alpha; Y[i + 1] += gy * alpha; Y[i + 2] += gz * alpha;
+        Y[j] -= gx * alpha; Y[j + 1] -= gy * alpha; Y[j + 2] -= gz * alpha;
+      }
+
+      // --- repulsion from randomly picked cells ---
+      for (let s = 0; s < negatives; s++) {
+        const c = 3 * Math.floor(rng() * N);
+        dx = Y[i] - Y[c]; dy = Y[i + 1] - Y[c + 1]; dz = Y[i + 2] - Y[c + 2];
+        d2 = dx * dx + dy * dy + dz * dz;
+        if (!(d2 > 0)) continue;
+        const coefficient = repelScale / ((EPSILON + d2) * (a * Math.pow(d2, b) + 1));
+        Y[i] += clip(coefficient * dx) * alpha;
+        Y[i + 1] += clip(coefficient * dy) * alpha;
+        Y[i + 2] += clip(coefficient * dz) * alpha;
+      }
+    }
+
+    epochOfNextSample[e] += epochsPerSample[e];
+    epochOfNextNegativeSample[e] += negatives * epochsPerNegativeSample[e];
+  }
+  state.epoch = epoch + 1;
+}
+
 
 /**********************************************
  *           7. The whole pipeline            *
@@ -1028,11 +1113,11 @@ export function optimizeEpoch(state) {
 // Input:  X = N rows of D numbers.
 //         options = { nNeighbors = 15, minDist = 0.1, spread = 1,
 //                     nEpochs = 500, negativeSampleRate = 5, learningRate = 1,
-//                     seed = 42, onEpoch = null }
+//                     seed = 42, nComponents = 2, onEpoch = null }
 //         onEpoch(Y, epoch) = optional callback after every epoch. Y is the
 //                     live array: copy it if you keep it. Return false to stop.
 // Output: { Y, graph, a, b, init, timings }
-//         Y       = Float64Array(2N), the layout
+//         Y       = Float64Array(nComponents * N), the layout
 //         graph   = the fuzzy graph that was laid out
 //         init    = 'spectral', or 'pca' if the spectral start did not converge
 //         timings = milliseconds per phase: neighbors, graph, init, optimize
@@ -1046,6 +1131,7 @@ export function runUMAP(X, {
   negativeSampleRate = DEFAULTS.negativeSampleRate,
   learningRate = DEFAULTS.learningRate,
   seed = DEFAULTS.seed,
+  nComponents = 2,
   onEpoch = null,
 } = {}) {
   const N = X.length;
@@ -1061,12 +1147,12 @@ export function runUMAP(X, {
   const { a, b } = findAB(spread, minDist);                     // Definition 11
   lap('graph');
 
-  const spectral = spectralInit(graph, N, seed);                // Algorithm 4
+  const spectral = spectralInit(graph, N, seed, nComponents);   // Algorithm 4
   const init = spectral.converged ? 'spectral' : 'pca';
-  const Y = rescaleToBox(spectral.converged ? spectral.Y : pcaInit(X, seed));
+  const Y = rescaleToBox(spectral.converged ? spectral.Y : pcaInit(X, seed, nComponents), nComponents);
   lap('init');
 
-  const state = makeOptimizerState(graph, Y, { a, b, nEpochs, negativeSampleRate, learningRate, seed });
+  const state = makeOptimizerState(graph, Y, { a, b, nEpochs, negativeSampleRate, learningRate, seed, nComponents });
   while (state.epoch < nEpochs) {                               // Algorithm 5
     optimizeEpoch(state);
     if (onEpoch && onEpoch(Y, state.epoch) === false) break;    // caller asked to stop
