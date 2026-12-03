@@ -267,7 +267,8 @@ test('7. "Back to PBMC3k" restores the built-in data: t-SNE ends at trustworthin
 
   expect(await runTab(page, 't-SNE')).toBe('Done');
   await expect(readout(page, 'Trustworthiness')).toHaveText('0.898 (k = 10)');
-  await expect(readout(page, 'Neighbors kept')).toHaveText('0.208 (k = 10)');
+  // 0.207 in Safari's engine: its Math.exp and Math.log round differently in the last bits.
+  await expect(readout(page, 'Neighbors kept')).toHaveText(/^0\.20[78] \(k = 10\)$/);
   await expect(page.locator('.legend-title')).toHaveText('Cell types');
   await expect(page.locator('.color-by')).toBeHidden();
   // The built-in data has no label column to choose, but it can be colored by neighbor preservation.
@@ -282,8 +283,9 @@ test('8. at 375 px the whole upload flow works, with no sideways scrolling', asy
   // Every step is on screen, one under the other.
   for (const title of ['01 Files', '02 Preview', '03 Labels', '04 Size']) await expect(dialog(page).getByRole('heading', { name: title })).toBeVisible();
   await dialog(page).getByRole('radio', { name: 'No labels: cluster with k-means' }).check();
+  // Typed and left with Tab, as a person does: that is what fires 'change'.
   await dialog(page).getByLabel('Number of groups (k)').fill('5');
-  await dialog(page).getByLabel('Number of groups (k)').dispatchEvent('change');
+  await dialog(page).getByLabel('Number of groups (k)').press('Tab');
   await expectNoSidewaysScroll(page);
   await load(page);
   await expectNoSidewaysScroll(page);
@@ -531,5 +533,32 @@ test('14. on a device with little memory the Compare tab runs two at a time, and
   await page.getByRole('tab', { name: 'ZIFA', exact: true }).click();
   await expect(page.locator('.status-text')).toHaveText('Done', { timeout: RUN_TIMEOUT });
   await expect(readout(page, 'Trustworthiness')).toHaveText(/^0\.\d{3} \(k = 10\)$/);
+});
+
+test('15. if TensorFlow.js cannot be downloaded the scvis tab says so, and Restart recovers once it can', async ({ page }) => {
+  await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());     // over the test's own answer from disk
+  await page.getByRole('tab', { name: 'scvis', exact: true }).click();
+  await expect(page.locator('.status-text')).toHaveText('Stopped by an error', { timeout: RUN_TIMEOUT });
+  await expect(page.locator('.error-banner')).toContainText('Could not load TensorFlow.js');
+  await expect(page.locator('.error-banner')).toContainText('The other tabs do not use it.');
+  await page.unroute('https://cdn.jsdelivr.net/**');
+  await page.getByRole('button', { name: 'Restart' }).click();
+  await expect(readout(page, 'Epoch')).toHaveText(/^\d+ \/ 150$/, { timeout: RUN_TIMEOUT });
+  await expect(page.locator('.error-banner')).toBeHidden();
+  // The browser reported the blocked download as a failed request.
+  consoleErrors = consoleErrors.filter((text) => !/tensorflow|cdn\.jsdelivr|Failed to fetch dynamically imported module/i.test(text));
+});
+
+test('16. if the built-in data cannot be downloaded every tab says so, and the visitor\'s own data still works', async ({ page }) => {
+  await page.route('**/data/pca50.bin', (route) => route.fulfill({ status: 404, body: 'not found' }));
+  await page.reload();
+  await expect(comparePanel(page, 't-SNE').locator('.compare-empty-text')).toHaveText('Stopped by an error: Could not load data/pca50.bin (HTTP 404).');
+  await chooseFiles(page, NUMERIC_CSV);
+  await load(page);
+  // The errors were about data that is no longer there: the tabs start over.
+  await expect(page.locator('.compare-summary')).toHaveText('3 not run yet, 1 not possible with this data.');
+  await expect(page.getByRole('button', { name: 'Run all' })).toBeEnabled();
+  expect(await runTab(page, 't-SNE')).toBe('Done');
+  consoleErrors = consoleErrors.filter((text) => !/404|pca50/.test(text));
 });
 

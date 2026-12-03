@@ -256,6 +256,7 @@ async function init() {
 
   buildDatasetBar();
   buildTabBar();
+  acceptDroppedFiles();
   compare = createCompare({
     view: dom.compareView,
     grid: dom.compareGrid,
@@ -631,7 +632,10 @@ function setDataset(ds) {
   checkDataset(ds);                                  // throws a readable Error before anything is changed
   const replacing = currentDataset !== null;
   currentDataset = ds;
-  if (replacing) for (const tab of tabs.values()) resetTab(tab);
+  // Every tab starts over with new data. So does a tab that failed before
+  // there was any (the built-in data did not download): its error is not
+  // about this dataset.
+  for (const tab of tabs.values()) if (replacing || tab.error) resetTab(tab);
   for (const tab of tabs.values()) applyLimits(tab);
   showDataset();
   showAvailability();
@@ -827,12 +831,27 @@ function showDataset() {
 
 // "Use your own data": open the upload panel. Its code (the parsers, the
 // preview, the form) is only downloaded now, the first time it is wanted.
-async function openUpload() {
+async function openUpload(files = []) {
   if (!upload) {
     const { createUpload } = await import('./upload.js');
     upload = createUpload(dom.upload, { onDataset: setDataset, deviceMemory: navigator.deviceMemory });
   }
-  upload.open();
+  upload.openWith(files);
+}
+
+// Files dropped anywhere on the page: open the upload panel with them,
+// instead of letting the browser leave the page to show the file. (A
+// dropped folder is opened by the panel's own drop zone, which can read
+// folders: here only the files themselves are passed on.)
+function acceptDroppedFiles() {
+  const hasFiles = (event) => Array.from(event.dataTransfer ? event.dataTransfer.types : []).includes('Files');
+  window.addEventListener('dragover', (event) => { if (hasFiles(event)) event.preventDefault(); });
+  window.addEventListener('drop', (event) => {
+    if (!hasFiles(event) || event.defaultPrevented) return;
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer.files).filter((file) => file.size > 0 || file.type !== '');
+    openUpload(files).catch(showPageError);
+  });
 }
 
 // "Back to PBMC3k". Its files are already in memory (src/data.js caches
@@ -915,8 +934,11 @@ function start(tab) {
 }
 
 // The Restart button. The same worker is reused unless it has failed.
+// After an error the worker is replaced as well: what failed in it may be
+// cached there (a module that could not be downloaded is not fetched again
+// by the same worker), and a fresh one costs a fraction of a second.
 function restart(tab) {
-  if (tab.broken) {
+  if (tab.broken || (tab.phase === 'error' && tab.worker)) {
     tab.worker.terminate();
     startWorker(tab);
   }

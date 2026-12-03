@@ -57,6 +57,16 @@ export function recognizeFiles(files) {
     result.problems.push(error.message);              // more than one matrix file
     return result;
   }
+  // A single file whose name merely ENDS in "genes.tsv", "features.tsv" or
+  // "barcodes.tsv" (top_genes.tsv, pca_features.tsv) is a table. Under its
+  // exact 10x name it is part of a 10x folder whose other files are missing,
+  // and the visitor is told which.
+  const lone = !tenx.matrix && !(tenx.barcodes && tenx.features) ? (tenx.barcodes || tenx.features) : null;
+  if (lone && files.length === 1 && !/^(barcodes|features|genes)\.tsv(\.gz)?$/i.test(lone.name)) {
+    result.kind = 'table';
+    result.table = lone;
+    return result;
+  }
   if (tenx.matrix || tenx.barcodes || tenx.features) {
     result.kind = '10x';
     result.matrix = tenx.matrix;
