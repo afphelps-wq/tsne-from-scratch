@@ -23,6 +23,9 @@
 //   renderer.setAutoRotate(bool); // a slow turn around the vertical axis. Off by default, and never on
 //                                 // while the visitor asks for reduced motion
 //   renderer.destroy();           // release the GPU memory and the event listeners; the renderer is dead after
+//   renderer.screenPoint(index);  // where point `index` is drawn: { x, y } in CSS pixels from the canvas's
+//                                 // top-left corner and its depth (distance in front of the camera), or
+//                                 // null if it is off the screen. For tests (the page's ?test hook)
 //
 // "The view" is an orbit camera (src/camera3d.js): it looks at a target
 // point from `distance` away, from the direction given by yaw (around the
@@ -828,10 +831,23 @@ export function createRenderer3D(canvas) {
     pressed.clear();
   }
 
+  // Where one point is drawn with the current camera (see the list at the
+  // top). Uses the same projection as hover, so a test that moves the mouse
+  // there hovers that point. O(N) the first time after a camera move, O(1) after.
+  function screenPoint(index) {
+    if (destroyed) return null;
+    const count = drawableCount();
+    if (!(index >= 0 && index < count)) return null;
+    ensureProjected(count);
+    const x = projected[4 * index], y = projected[4 * index + 1];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { x, y, depth: projected[4 * index + 2] };
+  }
+
   resize();
   return {
     setColors, setStyles, setPositions, setHighlight, draw, fitToData, resize,
-    enableInteraction, setAutoFit, getView, setView, setAutoRotate, destroy,
+    enableInteraction, setAutoFit, getView, setView, setAutoRotate, destroy, screenPoint,
   };
 }
 

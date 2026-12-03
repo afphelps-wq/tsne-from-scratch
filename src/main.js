@@ -281,6 +281,7 @@ async function init() {
   buildDatasetBar();
   buildTabBar();
   acceptDroppedFiles();
+  installTestHook();
   let storage = null;
   try { storage = window.localStorage; } catch { /* blocked */ }
   pet = createPetBridge(petSnapshot, petWanted(window.location, storage) ? {} : { enabled: false });
@@ -1385,6 +1386,43 @@ function show(tab) {
   else renderer.setAutoFit(true);
   if (renderer.getView().autoFit) renderer.fitToData();
   renderer.draw();
+}
+
+// installTestHook()
+// What it is for: the end-to-end tests (e2e/three-d.spec.js) need to know
+//   where a cell is drawn in a 3D picture (to hover it) and how a Compare
+//   panel's camera is turned (to see linked cameras). A 3D picture has no
+//   other way to tell. Installed only when the address has ?test in it; for
+//   everyone else it does nothing at all.
+// What it adds: window.__cellscapeTest = {
+//   plotDims()             2 or 3: what the plot's renderer draws
+//   plotView()             the plot's camera (renderer.getView())
+//   frontmostPoint()       the index of the drawn point nearest the camera
+//                          (nothing can be drawn over it), or null
+//   plotPoint(index)       { x, y } in page coordinates where it is drawn, or null
+//   compareView(id)        a Compare panel's camera (getView()), or null }
+function installTestHook() {
+  if (!new URLSearchParams(window.location.search).has('test')) return;
+  window.__cellscapeTest = {
+    plotDims: () => rendererDims,
+    plotView: () => renderer.getView(),
+    frontmostPoint: () => {
+      if (rendererDims !== 3 || !active || !active.positions) return null;
+      let best = null, bestDepth = Infinity;
+      for (let i = 0; i < active.positions.length / 3; i++) {
+        const at = renderer.screenPoint(i);
+        if (at && at.depth < bestDepth) { bestDepth = at.depth; best = i; }
+      }
+      return best;
+    },
+    plotPoint: (index) => {
+      const at = rendererDims === 3 ? renderer.screenPoint(index) : null;
+      if (!at) return null;
+      const rect = dom.canvas.getBoundingClientRect();
+      return { x: rect.left + dom.canvas.clientLeft + at.x, y: rect.top + dom.canvas.clientTop + at.y };
+    },
+    compareView: (id) => compare.viewOf(id),
+  };
 }
 
 // makeRenderer(dims)
