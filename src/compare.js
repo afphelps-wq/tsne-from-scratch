@@ -162,6 +162,7 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
         : `${panel.label} plot of the cells`);
       if (three) {
         panel.canvas.tabIndex = 0;                            // a 3D picture turns with the arrow keys
+        panel.renderer.setAxisTitles([1, 2, 3].map((k) => `${panel.label} ${k}`));   // the grid's axis titles
         if (orientation && linked()) panel.renderer.setView({ ...panel.renderer.getView(), ...orientation });   // join the others' angle
       } else {
         panel.canvas.removeAttribute('tabindex');

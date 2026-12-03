@@ -23,6 +23,7 @@
 //   renderer.setAutoRotate(bool); // a slow turn around the vertical axis. Off by default, and never on
 //                                 // while the visitor asks for reduced motion
 //   renderer.destroy();           // release the GPU memory and the event listeners; the renderer is dead after
+//   renderer.setAxisTitles([x, y, z]);  // the three axis titles of the grid (default 'dim 1', 'dim 2', 'dim 3')
 //   renderer.screenPoint(index);  // where point `index` is drawn: { x, y } in CSS pixels from the canvas's
 //                                 // top-left corner and its depth (distance in front of the camera), or
 //                                 // null if it is off the screen. For tests (the page's ?test hook)
@@ -52,6 +53,20 @@
 //                         --axis-x-color: #d1453b;   /* the 3D plot's orientation gizmo: x red */
 //                         --axis-y-color: #3a9a46;   /* y green */
 //                         --axis-z-color: #2f6fd0;   /* z blue */
+//   --plot-grid-color   the dotted gridlines on the box's far walls (config.gridColor if unset)
+//   --plot-box-color    the solid outline of those walls (config.boxColor if unset)
+//   --color-muted       the tick numbers and axis titles (config.labelColor if unset)
+//   --font-mono         their typeface (config.labelFont if unset)
+//
+// The grid (config.showGrid, on by default), as in MATLAB's scatter3: the
+// data sit in an axis-aligned box; the three walls farthest from the camera
+// get dotted gridlines at round tick values, the outline of those walls is
+// drawn, and the tick numbers and axis titles run along the box's outer
+// edges. The walls switch sides as the picture turns, so the grid is always
+// behind the data. The arithmetic is in src/grid3d.js; the labels are drawn
+// with a 2D canvas into a texture laid over the plot (still no DOM around
+// the canvas, so the Compare tab's panels get them too). With the grid on,
+// the camera fits and clips to the box rather than to the points.
 //
 // Sharing a canvas with renderer.js: a canvas has one WebGL context for its
 // whole life, made with the options of whoever asked first. This renderer
@@ -64,8 +79,12 @@
 import { STYLE, checkStyles } from './renderer.js';
 import {
   DEGREES, FIELD_OF_VIEW, createCamera, viewMatrix, perspective, multiply,
-  orbit, dolly, pan, boundingSphere, fitCamera, clipPlanes,
+  orbit, dolly, pan, boundingSphere, fitCamera, clipPlanes, eyePosition, transformPoint,
 } from './camera3d.js';
+import {
+  niceTicks, formatTick, dataBox, boxSphere, farSides, gridLineVertices, boxEdgeVertices,
+  gridVertexCapacity, labelEdges, readableAngle, GRID_VERTEX_FLOATS,
+} from './grid3d.js';
 
 export { STYLE };
 
@@ -91,6 +110,25 @@ export const config = {
   backgroundVariable: '--plot-background',  // CSS custom property that holds the background color
   axisColorVariables: ['--axis-x-color', '--axis-y-color', '--axis-z-color'],
   axisColors: ['#d1453b', '#3a9a46', '#2f6fd0'],   // used when those properties are not set: red, green, blue
+  showGrid: true,                           // the box, gridlines and axis labels (see the top of this file)
+  gridTicks: 5,                             // about this many intervals between ticks on each axis
+  gridPadding: 0.04,                        // the box is 4% longer than the data on each axis, at each end
+  gridFitPadding: 0.1,                      // with the grid on, fitToData leaves 10% empty on every side (room for the labels)
+  gridDotSpacing: 4,                        // CSS pixels from one gridline dot to the next (at the target's depth)
+  gridDotDuty: 0.45,                        // the drawn share of each dot's spacing
+  gridColor: '#b9bcc2',                     // used when --plot-grid-color is not set
+  boxColor: '#9a9da4',                      // used when --plot-box-color is not set
+  labelColor: '#63666d',                    // used when --color-muted is not set
+  labelFont: 'ui-monospace, Menlo, monospace',   // used when --font-mono is not set
+  labelSize: 11,                            // tick numbers, CSS pixels
+  titleSize: 12,                            // axis titles, CSS pixels
+  labelOffset: 7,                           // gap between a box edge and its tick numbers, CSS pixels
+  titleGap: 6,                              // gap between the tick numbers and the axis title, CSS pixels
+  axisTitles: ['dim 1', 'dim 2', 'dim 3'],  // default titles; setAxisTitles changes them per renderer
+  gridColorVariable: '--plot-grid-color',
+  boxColorVariable: '--plot-box-color',
+  labelColorVariable: '--color-muted',
+  labelFontVariable: '--font-mono',
 };
 
 // Interaction feel (not appearance). The first three are renderer.js's.
@@ -195,6 +233,57 @@ const AXES_VERTICES = Float32Array.from([
   0, 0, 0, 0, 0, 0,   0, 0, 1, 0, 0, 0,    // z
   1, 0, 0, 0, 0, 0,   0, 1, 0, 0, 0, 0,   0, 0, 1, 0, 0, 0,   // the tips
 ]);
+// The grid's lines: each vertex is x, y, z and "along" (src/grid3d.js), the
+// distance from the line's start in dot spacings. A dotted line keeps the
+// pixels where fract(along) is below the duty; a solid one (u_dashed 0)
+// keeps them all. No fog and no depth test: the walls are behind every point.
+const GRID_VERTEX_SHADER = `
+  attribute vec4 a_gridVertex;         // x, y, z in data units; w = along
+  uniform mat4 u_viewProjection;       // as for the points
+  varying float v_along;
+  void main() {
+    gl_Position = u_viewProjection * vec4(a_gridVertex.xyz, 1.0);
+    v_along = a_gridVertex.w;
+  }
+`;
+const GRID_FRAGMENT_SHADER = `
+  #ifdef GL_FRAGMENT_PRECISION_HIGH
+  precision highp float;               // along reaches a few hundred: mediump would blur its fraction
+  #else
+  precision mediump float;
+  #endif
+  uniform vec3 u_gridColor;
+  uniform float u_dashed;              // 1: dotted gridline; 0: solid edge
+  uniform float u_duty;                // drawn share of each dot spacing
+  varying float v_along;
+  void main() {
+    if (u_dashed > 0.5 && fract(v_along) > u_duty) discard;
+    gl_FragColor = vec4(u_gridColor, 1.0);
+  }
+`;
+
+// The labels: one rectangle over the whole canvas, showing the 2D canvas the
+// tick numbers and titles were drawn on (as a texture, premultiplied alpha).
+const LABEL_VERTEX_SHADER = `
+  attribute vec2 a_corner;             // -1..1: a corner of the canvas in clip space
+  varying vec2 v_uv;
+  void main() {
+    gl_Position = vec4(a_corner, 0.0, 1.0);
+    // The 2D canvas's row 0 is its top, and is the texture's row 0 (t = 0),
+    // while clip y = -1 is the bottom of the screen: so t runs top to bottom.
+    v_uv = vec2(a_corner.x * 0.5 + 0.5, 0.5 - a_corner.y * 0.5);
+  }
+`;
+const LABEL_FRAGMENT_SHADER = `
+  precision mediump float;
+  uniform sampler2D u_labels;
+  varying vec2 v_uv;
+  void main() {
+    gl_FragColor = texture2D(u_labels, v_uv);
+  }
+`;
+const LABEL_CORNERS = Float32Array.from([-1, -1, 1, -1, -1, 1, 1, 1]);   // a triangle strip over the canvas
+
 const AXES_STRIDE = 6 * 4;            // bytes per gizmo vertex
 const AXES_REACH = 0.72;              // an axis is this fraction of the gizmo's half-width long (room for the tip dot)
 
@@ -253,13 +342,38 @@ export function createRenderer3D(canvas) {
   const uAxesRotation = gl.getUniformLocation(axes, 'u_rotation');
   const uAxesTipSize = gl.getUniformLocation(axes, 'u_tipSize');
   const uAxesRound = gl.getUniformLocation(axes, 'u_round');
-  const attributeSlots = [aPosition, aColor, aStyle, aAxesPosition, aAxesColor];   // every attribute either program reads
+  const grid = buildProgram(gl, GRID_VERTEX_SHADER, GRID_FRAGMENT_SHADER);
+  const aGridVertex = gl.getAttribLocation(grid, 'a_gridVertex');
+  const uGridViewProjection = gl.getUniformLocation(grid, 'u_viewProjection');
+  const uGridColor = gl.getUniformLocation(grid, 'u_gridColor');
+  const uGridDashed = gl.getUniformLocation(grid, 'u_dashed');
+  const uGridDuty = gl.getUniformLocation(grid, 'u_duty');
+
+  const labelProgram = buildProgram(gl, LABEL_VERTEX_SHADER, LABEL_FRAGMENT_SHADER);
+  const aLabelCorner = gl.getAttribLocation(labelProgram, 'a_corner');
+  const uLabels = gl.getUniformLocation(labelProgram, 'u_labels');
+  const attributeSlots = [aPosition, aColor, aStyle, aAxesPosition, aAxesColor, aGridVertex, aLabelCorner];   // every attribute any program reads
 
   const positionBuffer = gl.createBuffer();   // a block of GPU memory for the positions
   const colorBuffer = gl.createBuffer();      // ... the colors
   const styleBuffer = gl.createBuffer();      // ... the styles (unused until setStyles)
   const orderBuffer = gl.createBuffer();      // ... the back-to-front drawing order
   const axesBuffer = gl.createBuffer();       // ... the gizmo's 9 vertices
+  const gridBuffer = gl.createBuffer();       // ... the grid's lines (rebuilt every frame: a few hundred floats)
+  const cornerBuffer = gl.createBuffer();     // ... the label rectangle's 4 corners
+  gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, LABEL_CORNERS, gl.STATIC_DRAW);
+  const labelTexture = gl.createTexture();    // the labels' 2D canvas, uploaded each frame the grid is drawn
+  gl.bindTexture(gl.TEXTURE_2D, labelTexture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);    // one texel per device pixel: no filtering,
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);    // and no mipmaps (any canvas size works in WebGL 1)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  // The 2D canvas the labels are drawn on. A stand-in without text drawing
+  // (Node's tests) gets no labels; the lines are drawn anyway.
+  const labelCanvas = document.createElement('canvas');
+  const labelContext = labelCanvas.getContext('2d');
+  const canDrawText = Boolean(labelContext && typeof labelContext.fillText === 'function');
   // Largest and smallest point this GPU can draw, in device pixels.
   const [minPointSize, maxPointSize] = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE);
   // Drawing order indices are 16-bit (up to 65,536 points) unless this
@@ -275,6 +389,16 @@ export function createRenderer3D(canvas) {
   const axesVertices = AXES_VERTICES.slice();           // with the CSS colors filled in
   const sizing = { base: 0, referenceDepth: 1, min: 0, max: 0 };   // point sizes for picking, CSS pixels
   const sphere = { x: 0, y: 0, z: 0, radius: 0 };       // the data's bounding sphere (boundingSphere writes here)
+  const box = { min: [0, 0, 0], max: [0, 0, 0] };       // the grid's box around the data (dataBox writes here)
+  const boxBall = { x: 0, y: 0, z: 0, radius: 0 };      // the sphere around that box (boxSphere writes here)
+  const eye = new Float64Array(3);                      // the camera's position in data space
+  const far = [0, 0, 0];                                // which wall of each pair is drawn (farSides)
+  const clip = new Float64Array(4);                     // scratch for toScreen
+  let gridVertices = new Float32Array(0);               // the grid's line vertices (grown when more ticks are needed)
+  let hasBox = false;                                   // did dataBox find finite points?
+  let axisTitles = config.axisTitles.slice();
+  let gridRgb = [0.73, 0.74, 0.76], boxRgb = [0.6, 0.62, 0.64];   // read from CSS by resize()
+  let labelCss = config.labelColor, labelFontFamily = config.labelFont;
   const binCounts = new Uint32Array(SORT_BINS);         // the counting sort's tally
   let projected = new Float32Array(0);                  // 4 per point: screen x, y, depth, radius (projectPoints)
   let order = new Uint16Array(0);                       // the back-to-front drawing order
@@ -371,18 +495,26 @@ export function createRenderer3D(canvas) {
   }
 
   // The data's bounding sphere, measured at most once per setPositions. null if there are no finite points.
+  // With the grid on, this is the sphere around the grid's box instead (the
+  // box holds every point, so the sphere does too, and the walls are never
+  // clipped or left off screen).
   function dataSphere() {
     if (sphereStale) {
-      hasSphere = boundingSphere(positions, positions ? Math.floor(positions.length / 3) : 0, sphere) !== null;
+      const n = positions ? Math.floor(positions.length / 3) : 0;
+      hasSphere = boundingSphere(positions, n, sphere) !== null;
+      hasBox = hasSphere && dataBox(positions, n, config.gridPadding, box) !== null;
+      if (hasBox) boxSphere(box, boxBall);
       sphereStale = false;
     }
+    if (config.showGrid && hasBox) return boxBall;
     return hasSphere ? sphere : null;
   }
 
   function fitToData() {
     if (destroyed) return;
     const fit = dataSphere();
-    if (fit) camera = fitCamera(camera, fit, cssWidth / cssHeight, FIELD_OF_VIEW, config.fitPadding);
+    const padding = config.showGrid && hasBox ? config.gridFitPadding : config.fitPadding;
+    if (fit) camera = fitCamera(camera, fit, cssWidth / cssHeight, FIELD_OF_VIEW, padding);
     projectionStale = true;
   }
 
@@ -408,6 +540,11 @@ export function createRenderer3D(canvas) {
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, axesBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, axesVertices, gl.STATIC_DRAW);
+    gridRgb = readCssColor(canvas, config.gridColorVariable, config.gridColor);
+    boxRgb = readCssColor(canvas, config.boxColorVariable, config.boxColor);
+    const style = getComputedStyle(canvas);
+    labelCss = style.getPropertyValue(config.labelColorVariable).trim() || config.labelColor;
+    labelFontFamily = style.getPropertyValue(config.labelFontVariable).trim() || config.labelFont;
     projectionStale = true;
     if (autoFit) fitToData();   // the canvas changed shape, so the old fit is stale
     draw();                     // so repaint straight away
@@ -451,6 +588,7 @@ export function createRenderer3D(canvas) {
     gl.depthMask(true);                                              // (clearing depth needs depth writes on)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);             // fill the canvas with it; every depth = farthest
     const count = drawableCount();
+    if (count > 0 && config.showGrid) drawGrid(count);
     if (count > 0) drawPoints(count);
     if (config.showAxes) drawAxes();
     restoreSharedState();
@@ -516,6 +654,134 @@ export function createRenderer3D(canvas) {
       gl.uniform1f(uFogAmount, 0);
       gl.drawArrays(gl.POINTS, emphasized, 1);                       // draw just that point again, on top
     }
+  }
+
+  // The box's far walls, their gridlines, and the labels (see the top of
+  // this file). Drawn first, with no depth test and no depth writes, so every
+  // point is drawn over them. O(ticks) for the lines; the labels cost one
+  // texture upload the size of the canvas.
+  function drawGrid(count) {
+    if (!dataSphere() || !hasBox) return;
+    updateMatrices();
+    eyePosition(eye, camera);
+    farSides(box, eye, far);
+    const ticks = [0, 1, 2].map((axis) => niceTicks(box.min[axis], box.max[axis], config.gridTicks));
+    const values = ticks.map((t) => t.values);
+    const capacity = gridVertexCapacity(values) * GRID_VERTEX_FLOATS;
+    if (gridVertices.length < capacity) gridVertices = new Float32Array(capacity);
+    // One dot spacing in data units, at the target's depth: CSS pixels times
+    // the data units one CSS pixel covers there (the visible height,
+    // 2 d tan(fov / 2), over the canvas's height).
+    const dot = config.gridDotSpacing * (2 * camera.distance * Math.tan(FIELD_OF_VIEW / 2)) / cssHeight;
+    const lineVertices = gridLineVertices(gridVertices, box, values, far, dot);
+    const edgeVertices = boxEdgeVertices(gridVertices.subarray(lineVertices * GRID_VERTEX_FLOATS), box, far);
+
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.BLEND);
+    gl.useProgram(grid);
+    gl.uniformMatrix4fv(uGridViewProjection, false, viewProjection);
+    gl.uniform1f(uGridDuty, config.gridDotDuty);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gridBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, gridVertices.subarray(0, (lineVertices + edgeVertices) * GRID_VERTEX_FLOATS), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(aGridVertex);
+    gl.vertexAttribPointer(aGridVertex, 4, gl.FLOAT, false, 0, 0);
+    gl.uniform3f(uGridColor, gridRgb[0], gridRgb[1], gridRgb[2]);
+    gl.uniform1f(uGridDashed, 1);
+    gl.drawArrays(gl.LINES, 0, lineVertices);                        // the dotted gridlines
+    gl.uniform3f(uGridColor, boxRgb[0], boxRgb[1], boxRgb[2]);
+    gl.uniform1f(uGridDashed, 0);
+    gl.drawArrays(gl.LINES, lineVertices, edgeVertices);             // the walls' solid outline
+    gl.disableVertexAttribArray(aGridVertex);
+
+    if (canDrawText && drawLabelCanvas(ticks)) {
+      gl.useProgram(labelProgram);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, labelTexture);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);        // blend with ONE below: needs premultiplied colors
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, labelCanvas);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.uniform1i(uLabels, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer);
+      gl.enableVertexAttribArray(aLabelCorner);
+      gl.vertexAttribPointer(aLabelCorner, 2, gl.FLOAT, false, 0, 0);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);                  // result = label + what is behind x (1 - alpha)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.disableVertexAttribArray(aLabelCorner);
+    }
+    gl.depthMask(true);
+  }
+
+  // Where data point (x, y, z) is drawn, in CSS pixels from the canvas's
+  // top-left corner, into `out` ({ x, y }); false if it is behind the camera.
+  function toScreen(out, x, y, z) {
+    transformPoint(clip, viewProjection, x, y, z);
+    if (!(clip[3] > 1e-9)) return false;
+    out.x = (clip[0] / clip[3] + 1) * 0.5 * cssWidth;
+    out.y = (1 - clip[1] / clip[3]) * 0.5 * cssHeight;
+    return true;
+  }
+
+  // Draws the tick numbers and axis titles on the 2D label canvas (cleared
+  // first, sized like the WebGL canvas). Each axis's labels run along the
+  // edge labelEdges picks, pushed outward (away from the box's center on
+  // screen) so they sit outside the box. Output: true if anything was drawn.
+  function drawLabelCanvas(ticks) {
+    if (labelCanvas.width !== canvas.width || labelCanvas.height !== canvas.height) {
+      labelCanvas.width = canvas.width;
+      labelCanvas.height = canvas.height;
+    }
+    const context = labelContext;
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, labelCanvas.width, labelCanvas.height);
+    context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);    // draw in CSS pixels
+    context.fillStyle = labelCss;
+
+    const center = { x: 0, y: 0 }, a = { x: 0, y: 0 }, b = { x: 0, y: 0 }, at = { x: 0, y: 0 };
+    if (!toScreen(center, (box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2)) return false;
+    const edges = labelEdges(box, far, (x, y, z) => (toScreen(at, x, y, z) ? at.x : Infinity));
+    const point = [0, 0, 0];
+    let drew = false;
+    for (let axis = 0; axis < 3; axis++) {
+      const edge = edges[axis];
+      point[0] = edge[0]; point[1] = edge[1]; point[2] = edge[2];
+      point[axis] = box.min[axis];
+      if (!toScreen(a, point[0], point[1], point[2])) continue;
+      point[axis] = box.max[axis];
+      if (!toScreen(b, point[0], point[1], point[2])) continue;
+      const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+      // Outward: from the box's center to the edge's middle. The upright
+      // axis's numbers go straight sideways, like a 2D plot's y axis.
+      let dx = midX - center.x, dy = midY - center.y;
+      if (axis === 1) { dx = dx > 0 ? 1 : -1; dy = 0; }
+      const length = Math.hypot(dx, dy) || 1;
+      dx /= length; dy /= length;
+      context.textAlign = dx > 0.38 ? 'left' : dx < -0.38 ? 'right' : 'center';
+      context.textBaseline = dy > 0.38 ? 'top' : dy < -0.38 ? 'bottom' : 'middle';
+      context.font = `${config.labelSize}px ${labelFontFamily}`;
+      let reach = 0;                                     // how far the widest number sticks out along (dx, dy)
+      for (const value of ticks[axis].values) {
+        point[axis] = value;
+        if (!toScreen(at, point[0], point[1], point[2])) continue;
+        const text = formatTick(value, ticks[axis].decimals);
+        context.fillText(text, at.x + dx * config.labelOffset, at.y + dy * config.labelOffset);
+        const width = context.measureText(text).width;
+        reach = Math.max(reach, Math.abs(dx) * width + Math.abs(dy) * config.labelSize);
+        drew = true;
+      }
+      // The title, centered beyond the numbers and turned along the edge.
+      const out = config.labelOffset + reach + config.titleGap + config.titleSize / 2;
+      context.save();
+      context.translate(midX + dx * out, midY + dy * out);
+      context.rotate(readableAngle(a.x, a.y, b.x, b.y));
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.font = `${config.titleSize}px ${labelFontFamily}`;
+      context.fillText(axisTitles[axis] || '', 0, 0);
+      context.restore();
+    }
+    return drew;
   }
 
   // The gizmo in the bottom-left corner: the camera's rotation applied to
@@ -822,9 +1088,12 @@ export function createRenderer3D(canvas) {
     drawFrame = hoverFrame = 0;
     for (const [target, type, handler, options] of listeners) target.removeEventListener(type, handler, options);
     listeners.length = 0;
-    for (const buffer of [positionBuffer, colorBuffer, styleBuffer, orderBuffer, axesBuffer]) gl.deleteBuffer(buffer);
+    for (const buffer of [positionBuffer, colorBuffer, styleBuffer, orderBuffer, axesBuffer, gridBuffer, cornerBuffer]) gl.deleteBuffer(buffer);
+    gl.deleteTexture(labelTexture);
     gl.deleteProgram(points);   // its shaders were flagged for deletion when it was built, so they go with it
     gl.deleteProgram(axes);
+    gl.deleteProgram(grid);
+    gl.deleteProgram(labelProgram);
     positions = styles = onHover = mouse = null;
     projected = new Float32Array(0);
     order = new Uint16Array(0);
@@ -844,10 +1113,21 @@ export function createRenderer3D(canvas) {
     return { x, y, depth: projected[4 * index + 2] };
   }
 
+  // The grid's three axis titles, [x, y, z] (strings). Missing ones keep
+  // their old text. Does not repaint; the next draw() shows them.
+  function setAxisTitles(titles) {
+    if (destroyed || !Array.isArray(titles)) return;
+    for (let axis = 0; axis < 3; axis++) {
+      if (typeof titles[axis] === 'string') axisTitles[axis] = titles[axis];
+    }
+    requestDraw();
+  }
+
   resize();
   return {
     setColors, setStyles, setPositions, setHighlight, draw, fitToData, resize,
     enableInteraction, setAutoFit, getView, setView, setAutoRotate, destroy, screenPoint,
+    setAxisTitles,
   };
 }
 

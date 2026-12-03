@@ -18,6 +18,10 @@ import {
   DEGREES, FIELD_OF_VIEW, createCamera, viewMatrix, perspective, multiply, fitDistance,
 } from '../src/camera3d.js';
 
+// These tests check the points, camera and gizmo on their own, so the grid
+// (config.showGrid) is off here; the grid's own tests switch it on.
+config.showGrid = false;
+
 const close = (a, b, tolerance = 1e-5) => assert.ok(Math.abs(a - b) <= tolerance, `${a} is not within ${tolerance} of ${b}`);
 const mat = () => new Float32Array(16);
 
@@ -204,6 +208,7 @@ function fakeWebGL() {
     createBuffer: () => ({ buffer: ++made }),
     createProgram: () => ({ program: ++made }),
     createShader: (type) => ({ shader: ++made, type }),
+    createTexture: () => ({ texture: ++made }),
   };
   const gl = new Proxy({}, {
     get(target, name) {
@@ -707,17 +712,19 @@ test('over its life, the renderer deletes exactly the objects it created', () =>
   // objects seen as arguments are the ones created. The shaders are deleted
   // as soon as their program is linked (they live on inside it); the
   // buffers and programs by destroy().
+  config.showGrid = true;                            // so the grid's buffers are used too
   const { renderer, calls } = fakeRenderer();
   renderer.setColors(COLORS);
   renderer.setStyles(Uint8Array.from([0, 1, 0]));   // so the style buffer is used too
   renderer.setPositions(POSITIONS);
   renderer.draw();
   renderer.destroy();
+  config.showGrid = false;
   const isMade = (arg) => arg && typeof arg === 'object' && !ArrayBuffer.isView(arg)    // (a typed array has .buffer too)
-    && ('buffer' in arg || 'program' in arg || 'shader' in arg);
+    && ('buffer' in arg || 'program' in arg || 'shader' in arg || 'texture' in arg);
   const created = new Set(calls.filter((row) => !row[0].startsWith('delete')).flatMap((row) => row.slice(1).filter(isMade)));
   const deleted = calls.filter((row) => row[0].startsWith('delete')).map((row) => row[1]);
   assert.equal(deleted.length, new Set(deleted).size, 'nothing deleted twice');
   assert.deepEqual(new Set(deleted), created);
-  assert.equal(created.size, 5 + 2 + 4, 'five buffers, two programs, four shaders');
+  assert.equal(created.size, 7 + 4 + 8 + 1, 'seven buffers, four programs, eight shaders, one texture');
 });
