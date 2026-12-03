@@ -29,7 +29,7 @@ test('30 cells with 40 genes: ZIFA takes the 40 there are, and the run finishes 
   const { message, shape } = dataFor(30, 5, 40);
   const options = defaultOptions(entry, shape);
   assert.equal(options.genes, 40, 'not the usual 500: the data has 40');
-  assert.equal(options.k, 2);
+  assert.equal(options.dims, 2, 'K: the View choice, 2D by default');
   worker.send(message);
   worker.send({ type: 'start', runId: 1, ...options });
   const run = summarize(await worker.runToEnd(1));

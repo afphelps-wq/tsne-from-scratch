@@ -39,6 +39,7 @@
 // and the legend bar (a CSS gradient of the same property) cannot disagree.
 
 import { createRenderer } from './renderer.js';
+import { createRenderer3D } from './renderer3d.js';
 import { keptText } from './coloring.js';
 
 const BLANK = '–';      // a table cell with nothing to show yet
@@ -86,11 +87,12 @@ const BLANK = '–';      // a table cell with nothing to show yet
 //         dimensions, and the caller then calls show().
 // Cost:   show() re-uploads every panel's positions and colors: O(panels x N).
 //         frame() uploads one panel's positions: O(N).
-export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, rampLegend, algorithms, onRun, onHover }) {
+export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, rampLegend, algorithms, onRun, onHover, linkToggle = null }) {
   const panels = algorithms.map((algorithm) => buildPanel(algorithm));
   const rows = algorithms.map((algorithm) => buildRow(algorithm));
   let ramp = null;        // the preservation color scale as [r, g, b] stops, read from CSS on first use
   let state = null;       // what show() was last given
+  let orientation = null; // { yaw, pitch } the 3D panels last turned to together (Link 3D cameras), or null
 
   for (const panel of panels) grid.append(panel.section);
   tableBody.replaceChildren(...rows.map((row) => row.tr));
@@ -116,7 +118,7 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
     section.setAttribute('aria-labelledby', title.id);
     section.append(title, canvas, status, empty);
     // shown = the entry whose picture the panel shows, or null for none.
-    return { id, label, section, title, canvas, status, empty, message, button, renderer: null, shown: null };
+    return { id, label, section, title, canvas, status, empty, message, button, renderer: null, rendererDims: 0, observer: null, shown: null };
   }
 
   // One row of the scores table.
@@ -124,21 +126,71 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
     const tr = element('tr', 'metrics-row');
     const name = element('th', 'metrics-name', label);
     name.scope = 'row';
-    const cells = ['trust', 'kept', 'runtime'].map(() => element('td', 'metrics-value', BLANK));
+    const cells = ['trust', 'kept', 'runtime', 'view'].map(() => element('td', 'metrics-value', BLANK));
     tr.append(name, ...cells);
-    return { tr, trust: cells[0], kept: cells[1], runtime: cells[2] };
+    return { tr, trust: cells[0], kept: cells[1], runtime: cells[2], view: cells[3] };
   }
 
-  // The first time a panel has something to draw: give its canvas a renderer.
-  // (Not before: a WebGL context is not free, and the canvas has to be on
-  // screen for the renderer to measure it.)
-  function rendererFor(panel) {
+  // rendererFor(panel, dims)
+  // What it is for: the panel's renderer for a picture of `dims` dimensions:
+  //   renderer.js for 2, renderer3d.js for 3. Made the first time the panel
+  //   has something to draw (not before: a WebGL context is not free, and the
+  //   canvas has to be on screen for the renderer to measure it), and made
+  //   again, on a fresh canvas, when the panel's picture changes between 2D
+  //   and 3D (a canvas keeps the first context it was given, and renderer.js
+  //   has no destroy() for its listeners).
+  // Output: the renderer. Cost: a new WebGL context when one is made.
+  function rendererFor(panel, dims = 2) {
+    if (panel.renderer && panel.rendererDims !== dims) {
+      if (typeof panel.renderer.destroy === 'function') panel.renderer.destroy();
+      const fresh = panel.canvas.cloneNode(false);
+      panel.observer.disconnect();
+      panel.canvas.replaceWith(fresh);
+      panel.canvas = fresh;
+      panel.renderer = null;
+    }
     if (!panel.renderer) {
-      panel.renderer = createRenderer(panel.canvas);
-      panel.renderer.enableInteraction({ onHover: (index, clientX, clientY) => hover(panel, index, clientX, clientY) });
-      new ResizeObserver(() => panel.renderer.resize()).observe(panel.canvas);   // the grid reflows without a window resize
+      const three = dims === 3;
+      panel.renderer = three ? createRenderer3D(panel.canvas) : createRenderer(panel.canvas);
+      panel.rendererDims = dims;
+      panel.renderer.enableInteraction({
+        onHover: (index, clientX, clientY) => hover(panel, index, clientX, clientY),
+        onRotate: (turned) => turnTogether(panel, turned),     // used by renderer3d.js only
+      });
+      panel.canvas.setAttribute('aria-label', three
+        ? `${panel.label} 3D plot of the cells. Drag or use the arrow keys to rotate it.`
+        : `${panel.label} plot of the cells`);
+      if (three) {
+        panel.canvas.tabIndex = 0;                            // a 3D picture turns with the arrow keys
+        if (orientation && linked()) panel.renderer.setView({ ...panel.renderer.getView(), ...orientation });   // join the others' angle
+      } else {
+        panel.canvas.removeAttribute('tabindex');
+      }
+      panel.observer = new ResizeObserver(() => panel.renderer.resize());   // the grid reflows without a window resize
+      panel.observer.observe(panel.canvas);
     }
     return panel.renderer;
+  }
+
+  // Are the 3D panels' cameras linked ("Link 3D cameras", on by default)?
+  const linked = () => !linkToggle || linkToggle.checked;
+
+  // turnTogether(panel, { yaw, pitch })
+  // What it is for: "Link 3D cameras". The visitor turned one 3D panel; turn
+  //   every other 3D panel to the same angle. Only the angle is shared: each
+  //   picture has its own size and center (four algorithms, four scales), so
+  //   each panel keeps its own target and distance. Called by renderer3d.js
+  //   for the visitor's own moves only, never for setView, so the panels
+  //   cannot set each other off in a loop.
+  // Cost: one setView and one draw per other 3D panel.
+  function turnTogether(source, turned) {
+    if (!linked()) return;
+    orientation = { yaw: turned.yaw, pitch: turned.pitch };
+    for (const other of panels) {
+      if (other === source || other.rendererDims !== 3 || !other.renderer || !other.shown) continue;
+      other.renderer.setView({ ...other.renderer.getView(), ...orientation });
+      other.renderer.draw();
+    }
   }
 
   // The mouse is over cell `index` of `panel` (or over none): mark the same
@@ -180,11 +232,12 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
       row.trust.textContent = entry.trustworthiness !== null ? entry.trustworthiness.toFixed(3) : BLANK;
       row.kept.textContent = entry.preservation ? entry.preservation.mean.toFixed(3) : BLANK;
       row.runtime.textContent = entry.runtimeMs !== null ? formatRuntime(entry.runtimeMs) : BLANK;
+      row.view.textContent = entry.positions !== null ? `${entry.dims ?? 2}D` : BLANK;   // the picture's: 2D or 3D
 
       const before = panel.shown;
       panel.shown = pictured ? entry : null;
       if (!pictured) return;
-      const renderer = rendererFor(panel);
+      const renderer = rendererFor(panel, entry.dims ?? 2);
       // Colors: the labels, or this picture's own neighbor preservation once
       // its run has been scored. (A run that is still going has no scores
       // and keeps the label colors, as on its own tab.)

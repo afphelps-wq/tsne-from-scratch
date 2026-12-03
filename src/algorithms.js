@@ -40,7 +40,10 @@
 //             ("max 9 for 30 cells"); see sliderLimit in src/limits.js.
 //   choices   (optional) one entry per either/or choice, drawn as a row of
 //             buttons with one pressed in. `id` is the option's name; `default`
-//             is the value of the option that starts selected.
+//             is the value of the option that starts selected. Values are
+//             text (a radio button's value is); `number: true` sends the
+//             chosen value to the worker as a number instead ('3' -> 3).
+//             Every algorithm has the VIEW choice: its picture in 2D or 3D.
 //   toggles   (optional) one entry per on/off option, drawn as a checkbox.
 //             `id` is the option's name (sent as true or false), `default`
 //             whether it starts ticked, `hint` (optional) a line under it.
@@ -100,6 +103,32 @@ export const SHARED_PHASES = {
 const SCVIS_BATCH = 512;
 const SCVIS_HOLD_OUT = 0.1;
 
+// The 2D / 3D switch every tab has. Its value is the picture's number of
+// dimensions, sent to the worker as `dims`: changing it starts a new run,
+// because the embedding itself changes (a 3D t-SNE is not a 2D one seen from
+// another angle). The page draws a 3D picture with src/renderer3d.js.
+export const VIEW_CHOICE = {
+  id: 'dims',
+  label: 'View',
+  default: '2',
+  number: true,
+  options: [
+    { value: '2', label: '2D' },
+    { value: '3', label: '3D' },
+  ],
+};
+
+// choiceValue(choice, text)
+// What it is for: the value a choice sends to the worker. A radio button's
+//   value is text; a choice marked `number: true` (VIEW_CHOICE) means a
+//   number, so '3' is sent as 3.
+// Input:  choice = an entry of a registry entry's `choices`; text = the
+//         value of its selected option.
+// Output: text, or Number(text). O(1).
+export function choiceValue(choice, text) {
+  return choice.number ? Number(text) : text;
+}
+
 export const ALGORITHMS = [
   {
     id: 't-sne',
@@ -138,6 +167,7 @@ export const ALGORITHMS = [
           { value: 'pca', label: 'PCA' },
         ],
       },
+      VIEW_CHOICE,
     ],
     settings: { iterations: 1000, seed: 42 },
     // The neighbor probabilities P and the gradient's work table: "never more
@@ -181,6 +211,7 @@ export const ALGORITHMS = [
     ],
     // The other defaults of umap-learn, fixed. nEpochs = 500 is its choice
     // for data sets of up to 10,000 points.
+    choices: [VIEW_CHOICE],
     settings: { nEpochs: 500, seed: 42, spread: 1, negativeSampleRate: 5, learningRate: 1 },
     // The neighbor lists (an index and a distance per neighbor) and the graph
     // built from them (both directions of every edge: two indices and a weight).
@@ -255,6 +286,7 @@ export const ALGORITHMS = [
       { id: 'trust', label: 'Trustworthiness', from: 'metrics', field: 'trustworthiness', digits: 3, withK: true },
       { id: 'kept', label: 'Neighbors kept', from: 'preservation', field: 'mean', digits: 3, withK: true },
     ],
+    choices: [VIEW_CHOICE],
     ringLabel: 'Held out of training, placed by the network afterwards',
   },
   {
@@ -275,7 +307,8 @@ export const ALGORITHMS = [
     ],
     // genes: the first 500 columns of counts2000.bin, the 500 most variable
     // genes. k = 2 so that the latent space is the picture.
-    settings: { genes: 500, k: 2, tol: 1e-6, seed: 42 },
+    choices: [VIEW_CHOICE],
+    settings: { genes: 500, tol: 1e-6, seed: 42 },   // K, the latent dimensions, is the View choice: dims
     limits: { genes: ({ genes }) => genes },     // an upload may have fewer than 500 variable genes
     // The normalized counts, sparse: at most every stored count (an index
     // and a double each), and two doubles per cell for its position.
