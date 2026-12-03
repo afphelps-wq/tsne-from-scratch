@@ -274,7 +274,13 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
     for (const panel of panels) if (panel.renderer) panel.renderer.setHighlight(null);
   }
 
-  return { show, frame, hide };
+  // The camera of one panel (getView of its renderer), or null: for tests.
+  function viewOf(id) {
+    const panel = panels.find((each) => each.id === id);
+    return panel && panel.renderer ? panel.renderer.getView() : null;
+  }
+
+  return { show, frame, hide, viewOf };
 }
 
 
