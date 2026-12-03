@@ -157,27 +157,35 @@ export function petWanted(location, storage) {
   }
 }
 
-// createPetBridge(getSnapshot) -> { notify(reason) }
+// createPetBridge(getSnapshot) -> { notify(reason), isOpen(), enable(), disable(), retryNow(), wake() }
 // What it is for: keeping the pet up to date. Call notify() whenever the
 //   page changes; it sends getSnapshot() if the pet is connected. 'frame'
 //   notifications (many per second during a run) are sent at most every 3 s;
 //   every other reason is sent at once.
 // Off in automated browsers (navigator.webdriver), so the page's tests do
-//   not see failed connection attempts in the console.
+//   not see failed connection attempts in the console, and off in browsers
+//   that never met Ellie until enable() (the Wake Ellie button) turns it on;
+//   disable() stops the retries again if she never answered.
+// retryNow() tries at once instead of waiting out the backoff, for when we
+//   know Ellie is starting. wake() asks a connected Ellie to walk back in.
 export function createPetBridge(getSnapshot, {
   url = `ws://127.0.0.1:${PET_PORT}`,
   WebSocketImpl = globalThis.WebSocket,
   enabled = !(globalThis.navigator && globalThis.navigator.webdriver),
   now = () => Date.now(),
   setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (id) => clearTimeout(id),
 } = {}) {
+  let on = enabled;
   let socket = null;
   let open = false;
   let retryMs = 2000;
+  let retryTimer = null;
   let lastFrameSent = 0;
 
   function connect() {
-    if (!enabled || !WebSocketImpl) return;
+    retryTimer = null;
+    if (!on || !WebSocketImpl || socket) return;     // one socket at a time
     try {
       socket = new WebSocketImpl(url);
     } catch {
@@ -187,7 +195,8 @@ export function createPetBridge(getSnapshot, {
     socket.onclose = () => {
       open = false;
       socket = null;
-      setTimer(connect, retryMs);
+      if (retryTimer !== null) clearTimer(retryTimer);
+      retryTimer = setTimer(connect, retryMs);
       retryMs = Math.min(retryMs * 2, 60000);        // 2 s, 4 s, ... at most once a minute
     };
     socket.onerror = () => {};                       // onclose follows and schedules the retry
@@ -212,5 +221,79 @@ export function createPetBridge(getSnapshot, {
       send(reason);
     },
     isOpen: () => open,
+    isOn: () => on,
+    enable() {
+      if (on) return;
+      on = true;
+      connect();
+    },
+    disable() {
+      on = false;
+      if (retryTimer !== null) { clearTimer(retryTimer); retryTimer = null; }
+      if (socket && !open) { const s = socket; socket = null; s.onclose = null; try { s.close(); } catch { /* already gone */ } }
+    },
+    retryNow() {
+      if (!on || socket) return;
+      if (retryTimer !== null) { clearTimer(retryTimer); retryTimer = null; }
+      retryMs = 2000;
+      connect();
+    },
+    wake() {
+      if (!open || !socket) return false;
+      try { socket.send(JSON.stringify({ type: 'wake' })); return true; } catch { return false; }
+    },
   };
+}
+
+// The link the pet registers with macOS (pet/lib/urlLauncher.js). Opening it
+// starts Ellie, or brings a running Ellie back on screen.
+export const PET_LAUNCH_URL = 'ellie://wake';
+
+// Where someone without Ellie finds out how to get her.
+export const PET_HELP_URL = 'https://github.com/afphelps-wq/tsne-from-scratch/tree/main/pet#readme';
+
+// wakeEllie({ bridge, storage, openUrl }) -> Promise<'woken' | 'launched' | 'missing'>
+// What it is for: the Wake Ellie button.
+//   - Remembers ?ellie in this browser (like opening the page from Ellie), so
+//     later visits connect on their own.
+//   - Ellie already connected: asks her to walk back in -> 'woken'.
+//   - Otherwise opens ellie://wake, which starts her if she is installed
+//     (Chrome asks once first), and keeps trying the connection for waitMs
+//     -> 'launched' when she answers, 'missing' if she never does (not
+//     installed, or the browser prompt was declined).
+//     On 'missing', a browser that had not met Ellie before forgets her
+//     again, so it does not keep knocking on a door nobody will open.
+export function wakeEllie({
+  bridge, storage, openUrl,
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  waitMs = 15000, pollMs = 500,
+}) {
+  let metBefore = false;
+  try { metBefore = Boolean(storage && storage.getItem(PET_FLAG) === '1'); } catch { /* blocked storage */ }
+  try { storage && storage.setItem(PET_FLAG, '1'); } catch { /* blocked storage: this visit only */ }
+  const wasOn = bridge.isOn ? bridge.isOn() : metBefore;
+  bridge.enable();
+  if (bridge.isOpen()) {
+    bridge.wake();
+    return Promise.resolve('woken');
+  }
+  try { openUrl(PET_LAUNCH_URL); } catch { /* no handler: we find out below */ }
+  return new Promise((resolve) => {
+    let waited = 0;
+    const check = () => {
+      if (bridge.isOpen()) { resolve('launched'); return; }
+      waited += pollMs;
+      if (waited >= waitMs) {
+        if (!metBefore && !wasOn) {
+          try { storage && storage.removeItem(PET_FLAG); } catch { /* blocked storage */ }
+          bridge.disable?.();
+        }
+        resolve('missing');
+        return;
+      }
+      if (waited % 2000 === 0) bridge.retryNow();     // Electron takes a few seconds to start
+      setTimer(check, pollMs);
+    };
+    setTimer(check, pollMs);
+  });
 }

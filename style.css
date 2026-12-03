@@ -248,6 +248,47 @@ html { scroll-behavior: smooth; }               /* a link to a section glides th
 
 .top-readout-name { font-weight: var(--font-weight-brand); }
 
+/* Wake Ellie: starts the elephant pet (pet/) if it is installed. The status
+   line under it says what happened. */
+.ellie {
+  position: relative;
+  flex: none;
+}
+
+.ellie-button {
+  padding: var(--space-1) var(--space-3);
+  color: var(--color-text);
+  background: var(--plot-background);
+  border: var(--border);
+  border-radius: var(--radius-small);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-label);
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ellie-button:hover { border-color: var(--color-text); }
+.ellie-button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
+
+.ellie-status {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 20;
+  width: max-content;
+  max-width: min(18rem, calc(100vw - 2 * var(--space-4)));
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-shell);
+  border: var(--border);
+  border-radius: var(--radius-small);
+  font-size: var(--font-size-label);
+}
+
+.ellie-status[hidden] { display: none; }
+
 /* A narrow window has room for the brand and one link. */
 @media (max-width: 1099px) {
   .brand-sub { display: none; }
