@@ -64,8 +64,9 @@
 // properties: --swatch-color, --tooltip-x, --tooltip-y.
 
 import { createRenderer, STYLE } from './renderer.js';
+import { createRenderer3D } from './renderer3d.js';
 import { createKlChart } from './klChart.js';
-import { ALGORITHMS, SHARED_PHASES, unmetRequirement } from './algorithms.js';
+import { ALGORITHMS, SHARED_PHASES, unmetRequirement, choiceValue } from './algorithms.js';
 import {
   builtinDataset, checkDataset, capabilities, ensureCounts, dataMessage,
   labelColors, setActiveLabel as chooseLabel, activeColumn, cellText, describeDataset,
@@ -130,6 +131,11 @@ const dom = {
   metricsCaption: document.querySelector('.metrics-caption'),
   scoringK: document.querySelectorAll('.scoring-k'),     // every place the Compare tab prints the scores' neighborhood size
   plotHintWhat: document.querySelector('.plot-hint-what'),
+  plotHint2d: document.querySelector('.plot-hint-2d'),     // how to move a 2D picture
+  plotHint3d: document.querySelector('.plot-hint-3d'),     // how to move a 3D one
+  autoRotate: document.querySelector('.auto-rotate'),       // the "Auto-rotate" row, shown for a 3D picture
+  autoRotateInput: document.querySelector('.auto-rotate-input'),
+  compareLinkToggle: document.querySelector('.compare-link-toggle'),   // "Link 3D cameras" on the Compare tab
   canvas: document.querySelector('.plot-canvas'),
   errorBanner: document.querySelector('.error-banner'),
   statusText: document.querySelector('.status-text'),
@@ -187,6 +193,9 @@ const dom = {
  **********************************************/
 
 let renderer = null;
+let rendererDims = 2;         // what the renderer on the plot draws: 2 (renderer.js) or 3 (renderer3d.js)
+let canvasObserver = null;    // the ResizeObserver on the plot canvas (moved to a fresh canvas when the renderer is swapped)
+let autoRotate = false;       // the "Auto-rotate" box: one answer for every tab's 3D picture
 let pet = null;               // the link to Ellie, the elephant pet (src/petBridge.js); quiet when the pet is not running
 let currentDataset = null;    // the Dataset (src/dataset.js) every tab works on; null until PBMC3k has loaded
 let cellColors = null;        // Float32Array(3N): r, g, b of every cell, from the dataset's active label column
@@ -219,10 +228,11 @@ function newTab(config) {
     statusText: 'Loading data...',
     note: null,               // a line the worker has to say about this run (status messages' `note`), or null
     error: null,              // text for the error banner, or null
-    positions: null,          // the last frame: Float32Array(2N)
+    positions: null,          // the last frame: Float32Array(dims * N)
+    dims: 2,                  // coordinates per cell in `positions` (the last frame's dims: 2 or 3)
     colors: null,             // Float32Array(3N): the current run's neighbor-preservation colors, made when first shown; null for the shared label colors
     styles: null,             // Uint8Array(N) of renderer STYLE values from the worker, or null: every cell a dot
-    view: null,               // the camera when the tab was last on screen (renderer.getView())
+    views: {},                // dims -> the camera when the tab was last on screen with pictures of that many dimensions (renderer.getView())
     chart: null,              // its line chart (src/klChart.js), if the entry has one
     chartBacklog: [],         // chart points that arrived while the tab was hidden
     sliders: {},              // id -> { input, output, autoBox, hints, hint, config, limitNote, wanted } for the generated controls
@@ -251,15 +261,27 @@ init().catch(showPageError);
 
 async function init() {
   if (ALGORITHMS.length === 0) throw new Error('src/algorithms.js lists no algorithms.');
-  renderer = createRenderer(dom.canvas);            // throws if WebGL is unavailable
-  renderer.enableInteraction({ onHover: hoverPlot });
+  renderer = makeRenderer(2);                        // throws if WebGL is unavailable
   window.addEventListener('resize', () => { renderer.resize(); resizeChart(); });
-  new ResizeObserver(() => renderer.resize()).observe(dom.canvas);   // layout changes without a window resize
+  canvasObserver = new ResizeObserver(() => renderer.resize());
+  canvasObserver.observe(dom.canvas);                 // layout changes without a window resize
+  // Auto-rotate is never turned on for a visitor who asks for less motion
+  // (renderer3d.js checks too): the box says so rather than doing nothing.
+  const reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  if (reducedMotion && reducedMotion.matches) {
+    dom.autoRotateInput.disabled = true;
+    dom.autoRotate.title = 'Off: this device asks for reduced motion.';
+  }
+  dom.autoRotateInput.addEventListener('change', () => {
+    autoRotate = dom.autoRotateInput.checked;
+    if (rendererDims === 3) renderer.setAutoRotate(autoRotate);
+  });
   new ResizeObserver(resizeChart).observe(dom.chart);
 
   buildDatasetBar();
   buildTabBar();
   acceptDroppedFiles();
+  installTestHook();
   let storage = null;
   try { storage = window.localStorage; } catch { /* blocked */ }
   const ellie = setUpEllieButton(storage);
@@ -275,6 +297,7 @@ async function init() {
     algorithms: ALGORITHMS.map(({ id, label }) => ({ id, label })),
     onRun: runFromPanel,                             // a panel's button: run that algorithm here
     onHover: showTooltip,
+    linkToggle: dom.compareLinkToggle,
   });
   dom.compareRunAll.addEventListener('click', runAll);
   // "Color by neighbor preservation": the legend panel's checkbox and the
@@ -441,7 +464,7 @@ function activate(tab) {
 // A tab is going out of view behind another algorithm's: remember its camera
 // and stop its work.
 function leave(tab) {
-  tab.view = renderer.getView();
+  tab.views[rendererDims] = renderer.getView();      // the renderer's own kind of view (2D or 3D)
   park(tab);
 }
 
@@ -483,7 +506,7 @@ function comeBack(tab) {
 function showCompare() {
   if (comparing) return;
   if (active) {
-    active.view = renderer.getView();
+    active.views[rendererDims] = renderer.getView();
     active = null;
   }
   comparing = true;
@@ -606,6 +629,7 @@ function petSnapshot() {
       metrics: active.lastMetrics,
       preservation: active.lastPreservation,
       positions: active.positions,
+      dims: active.dims,
       runtimeMs: active.elapsedMs + (active.clockStart === null ? 0 : performance.now() - active.clockStart),
     },
     compare: [...tabs.values()].filter((tab) => tab !== active).map((tab) => ({ id: tab.config.id, label: tab.config.label, result: finishedRun(tab) })),
@@ -617,6 +641,7 @@ function finishedRun(tab) {
   if (tab.phase !== 'done' || !tab.positions) return null;
   return {
     positions: tab.positions,
+    dims: tab.dims,
     trustworthiness: tab.lastMetrics ? tab.lastMetrics.trustworthiness : null,
     k: tab.lastMetrics ? tab.lastMetrics.k : null,
     preservation: tab.lastPreservation,
@@ -645,6 +670,7 @@ function compareEntry(tab) {
     ...state,                                        // kind, message, action, status
     runId: tab.runId,
     positions: state.picture ? tab.positions : null,
+    dims: tab.dims,
     styles: tab.styles,
     trustworthiness: tab.lastMetrics ? tab.lastMetrics.trustworthiness : null,
     k: tab.lastMetrics ? tab.lastMetrics.k : null,
@@ -665,7 +691,7 @@ function progressText(tab) {
 // shows (a frame arrived): the cheap path. Anything else: refreshCompare().
 function showFrameInCompare(tab) {
   const at = [...tabs.values()].indexOf(tab);
-  if (!compare.frame(at, tab.runId, tab.positions, compareEntry(tab).status)) refreshCompare();
+  if (!compare.frame(at, tab.runId, tab.positions, compareEntry(tab).status, tab.dims)) refreshCompare();
 }
 
 // A panel's button was pressed. A run that failed is looked at on its own
@@ -804,9 +830,10 @@ function resetTab(tab) {
   tab.note = null;
   tab.error = null;
   tab.positions = null;
+  tab.dims = 2;
   tab.colors = null;
   tab.styles = null;
-  tab.view = null;
+  tab.views = {};
   tab.chart = null;                                  // showChart() makes an empty one when the tab is next shown
   tab.chartBacklog.length = 0;
   for (const value of Object.values(tab.readoutValues)) value.textContent = BLANK;
@@ -1058,7 +1085,7 @@ function start(tab) {
     // showChart() makes it a new, empty chart when it is next shown. The same
     // for its camera: no saved view means "fit the new picture".
     tab.chart = null;
-    tab.view = null;
+    tab.views = {};
     tab.colors = null;
   }
   tab.worker.postMessage({ type: 'start', runId: tab.runId, ...tab.options });
@@ -1095,12 +1122,18 @@ function onWorkerMessage(tab, message) {
       break;
     case 'frame':
       tab.positions = message.positions;
+      tab.dims = message.dims ?? 2;                  // a worker from before dims was added sends none: 2
       tab.lastFrame = message;
       setReadouts(tab, 'frame', message);
       if (tab === active) pet?.notify('frame');
       addChartPoint(tab, message);
-      if (tab === active) {
-        renderer.setPositions(message.positions);
+      if (tab === active && rendererDims !== tab.dims) {
+        // The run on screen draws another number of dimensions than the
+        // last one (the View choice changed): swap renderers and redraw.
+        tab.views[rendererDims] = renderer.getView();
+        show(tab);
+      } else if (tab === active) {
+        renderer.setPositions(message.positions, tab.dims);
         if (renderer.getView().autoFit) renderer.fitToData();
         renderer.draw();
       } else if (comparing) {
@@ -1303,10 +1336,13 @@ function buildChoices(tab) {
 }
 
 // { init: 'pca' }: the value of the selected option of every choice.
+// A choice marked `number: true` in the registry (the View choice) is sent
+// as a number (choiceValue in src/algorithms.js).
 function choiceValues(tab) {
   const values = {};
   for (const [id, inputs] of Object.entries(tab.choices)) {
-    values[id] = inputs.find((input) => input.checked).value;
+    const config = tab.config.choices.find((choice) => choice.id === id);
+    values[id] = choiceValue(config, inputs.find((input) => input.checked).value);
   }
   return values;
 }
@@ -1425,16 +1461,101 @@ function show(tab) {
   showError(tab);
   showChart(tab);
 
-  // The shared plot: this tab's colors (and the legend that explains them),
-  // styles, last positions and camera.
+  // The shared plot: the renderer for this tab's number of dimensions, its
+  // colors (and the legend that explains them), styles, last positions and camera.
+  usePlotRenderer(tab.dims);
   showColoring(tab);
   renderer.setStyles(tab.styles);
   showLegendRing(tab);
-  renderer.setPositions(tab.positions || NO_POINTS);
-  if (tab.view) renderer.setView(tab.view);
+  renderer.setPositions(tab.positions || NO_POINTS, tab.dims);
+  const saved = tab.views[tab.dims];                 // the camera for pictures of this many dimensions
+  if (saved) renderer.setView(saved);
   else renderer.setAutoFit(true);
   if (renderer.getView().autoFit) renderer.fitToData();
   renderer.draw();
+}
+
+// installTestHook()
+// What it is for: the end-to-end tests (e2e/three-d.spec.js) need to know
+//   where a cell is drawn in a 3D picture (to hover it) and how a Compare
+//   panel's camera is turned (to see linked cameras). A 3D picture has no
+//   other way to tell. Installed only when the address has ?test in it; for
+//   everyone else it does nothing at all.
+// What it adds: window.__cellscapeTest = {
+//   plotDims()             2 or 3: what the plot's renderer draws
+//   plotView()             the plot's camera (renderer.getView())
+//   frontmostPoint()       the index of the drawn point nearest the camera
+//                          (nothing can be drawn over it), or null
+//   plotPoint(index)       { x, y } in page coordinates where it is drawn, or null
+//   compareView(id)        a Compare panel's camera (getView()), or null }
+function installTestHook() {
+  if (!new URLSearchParams(window.location.search).has('test')) return;
+  window.__cellscapeTest = {
+    plotDims: () => rendererDims,
+    plotView: () => renderer.getView(),
+    frontmostPoint: () => {
+      if (rendererDims !== 3 || !active || !active.positions) return null;
+      let best = null, bestDepth = Infinity;
+      for (let i = 0; i < active.positions.length / 3; i++) {
+        const at = renderer.screenPoint(i);
+        if (at && at.depth < bestDepth) { bestDepth = at.depth; best = i; }
+      }
+      return best;
+    },
+    plotPoint: (index) => {
+      const at = rendererDims === 3 ? renderer.screenPoint(index) : null;
+      if (!at) return null;
+      const rect = dom.canvas.getBoundingClientRect();
+      return { x: rect.left + dom.canvas.clientLeft + at.x, y: rect.top + dom.canvas.clientTop + at.y };
+    },
+    compareView: (id) => compare.viewOf(id),
+  };
+}
+
+// makeRenderer(dims)
+// What it is for: the renderer for a picture of `dims` dimensions on the
+//   plot canvas (dom.canvas): renderer.js for 2, renderer3d.js for 3, with
+//   hover wired to the tooltip and, in 3D, the Auto-rotate setting.
+// Output: the renderer (both have the same calls; see renderer3d.js).
+function makeRenderer(dims) {
+  const made = dims === 3 ? createRenderer3D(dom.canvas) : createRenderer(dom.canvas);
+  made.enableInteraction({ onHover: hoverPlot });
+  if (dims === 3) made.setAutoRotate(autoRotate);
+  rendererDims = dims;
+  showPlotMode(dims);
+  return made;
+}
+
+// usePlotRenderer(dims)
+// What it is for: makes sure the plot's renderer draws `dims` dimensions.
+//   A canvas keeps the first kind of context it was given, and renderer.js
+//   has no destroy() for its event listeners, so the swap uses a FRESH
+//   canvas element with the same class, role and name, put where the old one
+//   was; the old one (and with it renderer.js's listeners) is let go.
+// Output: true if the renderer was swapped. Costs a new WebGL context (a few
+//   milliseconds) when it is; nothing otherwise.
+function usePlotRenderer(dims) {
+  if (dims === rendererDims) return false;
+  if (typeof renderer.destroy === 'function') renderer.destroy();   // renderer3d.js frees its GPU memory and listeners
+  const fresh = dom.canvas.cloneNode(false);          // the same attributes, no context yet
+  canvasObserver.unobserve(dom.canvas);
+  dom.canvas.replaceWith(fresh);
+  dom.canvas = fresh;
+  canvasObserver.observe(fresh);
+  renderer = makeRenderer(dims);
+  return true;
+}
+
+// The parts of the plot panel that depend on whether the picture is 2D or
+// 3D: the hint under it, the Auto-rotate box, and whether the canvas takes
+// the keyboard focus (a 3D picture turns with the arrow keys).
+function showPlotMode(dims) {
+  const three = dims === 3;
+  dom.plotHint2d.classList.toggle('is-hidden', three);
+  dom.plotHint3d.classList.toggle('is-hidden', !three);
+  dom.autoRotate.classList.toggle('is-hidden', !three);
+  if (three) dom.canvas.tabIndex = 0;
+  else dom.canvas.removeAttribute('tabindex');
 }
 
 function setPhase(tab, next) {
@@ -1511,6 +1632,7 @@ function plotLabel(tab) {
   let by = 'colored by cell type';                   // the built-in data, and before any data has arrived
   if (currentDataset && currentDataset.source !== 'builtin') by = column ? `colored by ${column.name}` : 'all in one color';
   if (showsPreservation(tab)) by = 'colored by neighbor preservation';
+  if (tab.dims === 3) return `Animated 3D ${tab.config.label} plot of the cells, ${by}. Drag or use the arrow keys to rotate it, plus and minus to zoom, 0 to fit.`;
   return `Animated ${tab.config.label} plot of the cells, ${by}`;
 }
 

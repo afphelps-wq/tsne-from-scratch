@@ -14,7 +14,7 @@
 //   page -> worker
 //     { type: 'data', n, d, values }
 //         values: Float32Array(n * d), the contents of data/pca50.bin. Sent once.
-//     { type: 'start', runId, perplexity, iterations, seed, learningRate, init, lateExaggeration }
+//     { type: 'start', runId, perplexity, iterations, seed, learningRate, init, lateExaggeration, dims }
 //         learningRate is optional: leave it out for tsne.js's automatic choice.
 //         init is optional and says where the points start:
 //           'random' (the default): tsne.js's small random cloud, made from seed
@@ -24,6 +24,9 @@
 //         It is how strongly P stays exaggerated after early exaggeration
 //         ends (iteration 250). 1 is standard t-SNE; larger values pull each
 //         cluster tighter. See lateStepOptions.
+//         dims is optional: 2 (the default) or 3, the picture's number of
+//         dimensions. 2 runs tsne.js exactly as before; 3 runs the same
+//         method through src/tsneND.js, and init 'pca' then uses PC1 to PC3.
 //     { type: 'pause' }   { type: 'resume' }   { type: 'stop' }
 //
 //   worker -> page
@@ -32,8 +35,11 @@
 //         'initial' is sent only for init: 'pca', while the starting picture
 //         is held on screen (PCA_HOLD_MS) before optimizing starts
 //         progress: 0..1 during 'neighbors', otherwise null
-//     { type: 'frame', runId, iter, kl, positions }
-//         positions: Float32Array(2n) = [x0, y0, x1, y1, ...], transferred
+//     { type: 'frame', runId, iter, kl, positions, dims }
+//         positions: Float32Array(dims * n) = [x0, y0, x1, y1, ...], transferred
+//         dims: 2 or 3, as asked for on 'start'. positions holds dims
+//         numbers per cell, interleaved [x0, y0, (z0), x1, ...] (see
+//         "Frames" in data/README.md).
 //         kl: null until the first KL computation (iteration 25). Always
 //         measured against plain P, whatever the exaggeration.
 //     { type: 'metrics', runId, trustworthiness, k }
@@ -55,6 +61,7 @@ import {
   initY, step, computeQ, klDivergence,
 } from './tsne.js';
 import { scoreAndReport } from './metrics.js';
+import * as nd from './tsneND.js';
 
 const KL_EVERY = 25;        // KL is a full extra pass over all pairs: compute it rarely
 const ROWS_PER_SLICE = 32;  // neighbor rows solved between checkpoints (about 25 ms)
@@ -200,30 +207,34 @@ function setData({ n, d, values }) {
 }
 
 async function execute({
-  runId, perplexity, iterations, seed, learningRate, init = 'random', lateExaggeration = 1,
+  runId, perplexity, iterations, seed, learningRate, init = 'random', lateExaggeration = 1, dims = 2,
 }) {
   if (!cache.X) throw new Error(cache.problem || 'No data has been sent to the worker yet.');
   const X = cache.X;
   checkSettings(X.length, perplexity, iterations, seed, learningRate, init, lateExaggeration);
+  nd.checkDims(dims);
 
   // step() works out its own learning rate unless it is given one.
   const stepOptions = learningRate === undefined ? {} : { learningRate };
   const lateOptions = lateStepOptions(stepOptions, lateExaggeration);
   // Where the points start. Built before the neighbor search, so a problem
   // with the PCA layout is reported at once and not a few seconds later.
-  const startY = init === 'pca' ? pcaY(X) : initY(X.length, seed);
-  const Y = await embed(runId, X, perplexity, iterations, startY, stepOptions, lateOptions, init);
+  // dims 2: tsne.js's own functions, the code path this worker has always taken.
+  const startY = dims === 2
+    ? (init === 'pca' ? pcaY(X) : initY(X.length, seed))
+    : (init === 'pca' ? nd.pcaStart(X, dims, INIT_STD) : nd.initY(X.length, seed, dims));
+  const Y = await embed(runId, X, perplexity, iterations, startY, stepOptions, lateOptions, init, dims);
   if (!Y) return;                         // cancelled
 
-  await score(runId, X, Y);
+  await score(runId, X, Y, dims);
 }
 
 // Its own function so that no variable still points at P once it returns:
 // score() can then really free P before it builds its own N x N matrices.
-async function embed(runId, X, perplexity, iterations, startY, stepOptions, lateOptions, init) {
+async function embed(runId, X, perplexity, iterations, startY, stepOptions, lateOptions, init, dims) {
   const P = await affinities(runId, X, perplexity);
   if (!P) return null;
-  return optimize(runId, P, startY, iterations, stepOptions, lateOptions, init);
+  return optimize(runId, P, startY, iterations, stepOptions, lateOptions, init, dims);
 }
 
 function checkSettings(n, perplexity, iterations, seed, learningRate, init, lateExaggeration) {
@@ -337,15 +348,19 @@ function pcaY(X) {
 // The low-D side: the loop from runTSNE, one iteration per slice, starting
 // from startY. Iterations before EXAGGERATION_ITERS use stepOptions and the
 // rest use lateOptions (see lateStepOptions). Returns the final positions, or
-// null if the run was cancelled.
-async function optimize(runId, P, startY, iterations, stepOptions, lateOptions, init) {
-  const N = startY.length / 2;
+// null if the run was cancelled. dims 2 steps with tsne.js, dims 3 with
+// tsneND.js; everything else (exaggeration, momentum, KL) is the same.
+async function optimize(runId, P, startY, iterations, stepOptions, lateOptions, init, dims = 2) {
+  const N = startY.length / dims;
   const state = {
     Y: startY,
-    update: new Float64Array(2 * N),
-    gains: new Float64Array(2 * N).fill(1),
+    update: new Float64Array(dims * N),
+    gains: new Float64Array(dims * N).fill(1),
     iter: 0,
+    dims,
   };
+  const stepOnce = dims === 2 ? step : nd.step;
+  const similarities = dims === 2 ? (Y, num) => computeQ(Y, num) : (Y, num) => nd.computeQ(Y, dims, num);
   let kl = null;
 
   if (init === 'pca') {
@@ -361,10 +376,10 @@ async function optimize(runId, P, startY, iterations, stepOptions, lateOptions, 
   }
 
   while (state.iter < iterations) {
-    step(P, state, state.iter < EXAGGERATION_ITERS ? stepOptions : lateOptions);
+    stepOnce(P, state, state.iter < EXAGGERATION_ITERS ? stepOptions : lateOptions);
 
     if (state.iter % KL_EVERY === 0 || state.iter === iterations) {
-      const { num, Z } = computeQ(state.Y, state.num);
+      const { num, Z } = similarities(state.Y, state.num);
       kl = klDivergence(P, num, Z);       // plain P: the real cost, not the exaggerated one
     }
 
@@ -379,7 +394,7 @@ async function optimize(runId, P, startY, iterations, stepOptions, lateOptions, 
 // transferring the copy's buffer hands it to the page without a second copy.
 function postFrame(runId, state, kl) {
   const positions = new Float32Array(state.Y);
-  self.postMessage({ type: 'frame', runId, iter: state.iter, kl, positions }, [positions.buffer]);
+  self.postMessage({ type: 'frame', runId, iter: state.iter, kl, positions, dims: state.dims }, [positions.buffer]);
 }
 
 // The scores of the finished picture: trustworthiness and per-cell neighbor
@@ -388,7 +403,7 @@ function postFrame(runId, state, kl) {
 // N = 2,638, and tsne.js offers it only as one call, so scoring runs once
 // here and never per frame. Messages that arrive during that call are
 // handled as soon as it returns.
-async function score(runId, X, Y) {
+async function score(runId, X, Y, dims = 2) {
   cache.P = null;                         // nothing below needs P; free it first
   cache.perplexity = null;
 
@@ -396,6 +411,7 @@ async function score(runId, X, Y) {
   if (!(await checkpoint(runId))) return;
 
   const finished = await scoreAndReport(X, Y, {
+    dims,
     checkpoint: () => checkpoint(runId),
     post: (message, transfer = []) => self.postMessage({ ...message, runId }, transfer),
   });

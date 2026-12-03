@@ -89,7 +89,8 @@ test('ZIFA uses at most the genes the data has', () => {
   assert.equal(limitSettings(zifa, TINY).genes, 40);
   assert.equal(limitSettings(zifa, { ...TINY, genes: 499 }).genes, 499);
   assert.equal(limitSettings(zifa, LARGE).genes, 500);
-  assert.equal(limitSettings(zifa, TINY).k, 2, 'K stays 2: the latent space is the picture');
+  // K is the View choice (dims), 2 unless 3D is chosen: the latent space is the picture.
+  assert.equal(defaultOptions(zifa, TINY).dims, 2, 'K stays 2 by default: the latent space is the picture');
 });
 
 test('sliderLimit lands on a step and leaves sliders without a limit alone', () => {
@@ -109,8 +110,9 @@ test('the options a tab starts with on tiny data are ones its worker accepts', (
   const scvis = defaultOptions(findAlgorithm('scvis'), TINY);
   assert.deepEqual([scvis.batchSize, scvis.perplexity], [30, 8]);
   assert.equal(defaultOptions(findAlgorithm('zifa'), TINY).genes, 40);
-  // With PBMC3k: exactly what the page has always sent.
-  assert.deepEqual(defaultOptions(findAlgorithm('t-sne'), PBMC3K), { iterations: 1000, seed: 42, perplexity: 30, lateExaggeration: 1, init: 'random' });
+  // With PBMC3k: what the page has always sent, plus dims: 2 (the View
+  // choice), which is the worker's own default: the same run.
+  assert.deepEqual(defaultOptions(findAlgorithm('t-sne'), PBMC3K), { iterations: 1000, seed: 42, perplexity: 30, lateExaggeration: 1, init: 'random', dims: 2 });
 });
 
 test('the memory budget is 600 MB, or 300 MB on a device with 4 GB or less', () => {
@@ -194,6 +196,25 @@ test('on the Compare tab: PBMC3k runs all four at once, 5,000 cells take turns, 
   // Whatever the size, the first always starts, so the queue cannot stand still.
   for (const n of [30, 1000, 3000, 5000, 6200]) {
     assert.ok(admittedAtOnce({ ...LARGE, n }, MEMORY_BUDGET.standard) >= 1, `${n} cells`);
+  }
+});
+
+test('estimateMemory in 3D: the per-cell arrays are 1.5 times as large; a 2D estimate is what it was', () => {
+  for (const entry of ALGORITHMS) {
+    for (const shape of [PBMC3K, LARGE, TINY]) {
+      const options = defaultOptions(entry, shape);
+      const two = estimateMemory(entry, shape, options);
+      assert.deepEqual(estimateMemory(entry, shape, { ...options, dims: 2 }), two, `${entry.id}: dims 2 is the default`);
+      const { dims, ...withoutDims } = options;
+      assert.deepEqual(estimateMemory(entry, shape, withoutDims), two, `${entry.id}: dims left out is 2D`);
+      const three = estimateMemory(entry, shape, { ...options, dims: 3 });
+      assert.equal(three.bytes - two.bytes, 4 * shape.n * 8, `${entry.id} on ${shape.n} cells`);
+      assert.equal(three.what, two.what);
+    }
+  }
+  // Still about 16 n^2: every 3D run fits where its 2D run fits, at the sizes the page allows.
+  for (const entry of ALGORITHMS) {
+    assert.equal(memoryProblem(entry, LARGE, { ...defaultOptions(entry, LARGE), dims: 3 }, MEMORY_BUDGET.standard), null, `${entry.id} in 3D on 5,000 cells`);
   }
 });
 

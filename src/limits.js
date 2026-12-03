@@ -106,17 +106,25 @@ export function memoryBudget(deviceMemory) {
 //   Scoring is the larger one for every tab but t-SNE, whose two n x n
 //   tables are the same size. So in practice the answer is about 16 n^2
 //   bytes: 111 MB at 2,638 cells, 400 MB at 5,000.
+//   - for a 3D picture (options.dims 3), what its per-cell arrays add over
+//     a 2D one: the positions, and the arrays an optimizer keeps per
+//     coordinate (update, gains, gradient), PICTURE_ARRAYS doubles per
+//     coordinate per cell. They are 1.5 times as large in 3D: n x 4 doubles
+//     more. A 2D estimate is unchanged.
 // It is an estimate: small arrays and the engine's overhead are left out.
 // Input:  entry = a registry entry; shape = datasetShape(dataset);
-//         options = the options the run would be started with.
+//         options = the options the run would be started with (dims: 2 or
+//         3, the View choice; 2 if left out).
 // Output: { bytes, what }: the total, and a few words for the largest part.
 // Cost:   O(1).
+const PICTURE_ARRAYS = 4;   // positions, update, gains, gradient: one double per coordinate per cell each
 export function estimateMemory(entry, shape, options = {}) {
   const { n, d } = shape;
   const own = typeof entry.memory === 'function' ? entry.memory(shape, options) : { bytes: 0, what: '' };
   const scoring = { bytes: 2 * n * n * DOUBLE, what: `the two ${n.toLocaleString('en-US')} x ${n.toLocaleString('en-US')} tables of distances that score the picture` };
   const largest = own.bytes > scoring.bytes ? own : scoring;
-  return { bytes: n * d * DOUBLE + largest.bytes, what: largest.what };
+  const extraDims = Math.max(0, (options.dims ?? 2) - 2);
+  return { bytes: n * d * DOUBLE + largest.bytes + extraDims * PICTURE_ARRAYS * n * DOUBLE, what: largest.what };
 }
 
 // fitsAlongside(bytes, busyBytes, budget)

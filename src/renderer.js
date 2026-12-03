@@ -121,6 +121,8 @@ export function createRenderer(canvas) {
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
   let positions = null;         // the latest Float32Array given to setPositions
+
+  let positionDims = 2;        // coordinates per point in `positions`: always 2 here (assertFlat2D)
   let positionFloats = 0;       // how many floats the position buffer was allocated for
   let colorFloats = 0;          // how many floats are in the color buffer
   let styles = null;            // the latest Uint8Array given to setStyles, or null: every point a dot
@@ -154,8 +156,13 @@ export function createRenderer(canvas) {
     if (mouse) queueHover();    // the point under the mouse may just have been hidden
   }
 
-  function setPositions(xy) {
+  // dims: coordinates per point in xy. This renderer draws 2D pictures only;
+  // a 3D frame belongs to renderer3d.js, and handing one over here is a
+  // mistake in the caller that must not turn into a garbled picture.
+  function setPositions(xy, dims = 2) {
+    assertFlat2D(dims, 'renderer.js setPositions');
     positions = xy;
+    positionDims = dims;
     gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);         // select the position buffer
     if (xy.length !== positionFloats) {
       gl.bufferData(gl.ARRAY_BUFFER, xy, gl.DYNAMIC_DRAW);  // first time (or N changed): allocate and fill; DYNAMIC = updated often
@@ -167,6 +174,7 @@ export function createRenderer(canvas) {
   }
 
   function fitToData() {
+    assertFlat2D(positionDims, 'renderer.js fitToData');
     const box = boundingBox(positions);
     if (box) view = fitView(box, cssWidth, cssHeight, config.fitPadding);
   }
@@ -290,6 +298,7 @@ export function createRenderer(canvas) {
       const { x, y } = toCanvas(mouse.clientX, mouse.clientY);
       const at = canvasToData(view, x, y, cssWidth, cssHeight);
       // 8 CSS pixels on screen is 8 / pixelsPerUnit in data units.
+      assertFlat2D(positionDims, 'renderer.js hover');
       setHovered(findNearest(positions, at.x, at.y, config.hoverRadius / view.pixelsPerUnit, styles));
       if (onHover) onHover(hovered, mouse.clientX, mouse.clientY);
     });
@@ -404,6 +413,19 @@ export function createRenderer(canvas) {
 /**********************************************
  *     View math (no WebGL, tested in Node)   *
  **********************************************/
+
+// assertFlat2D(dims, where)
+// What it is for: boundingBox, findNearest and this renderer read positions
+//   two numbers at a time. A 3D frame (three per point) read that way would
+//   be drawn as garbage without any error, so every place that hands them
+//   positions says how many numbers per point it holds, and anything but 2
+//   stops here with a message that says where the mistake is.
+// Output: nothing; throws a TypeError for dims !== 2. O(1).
+export function assertFlat2D(dims, where) {
+  if (dims !== 2) {
+    throw new TypeError(`${where}: this is the 2D renderer, and it was given ${dims} coordinates per point. A 3D picture needs renderer3d.js.`);
+  }
+}
 
 // { minX, maxX, minY, maxY } of a flat [x0, y0, x1, y1, ...] array, or null
 // if there are no points or the extent is not a finite number.

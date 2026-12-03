@@ -11,6 +11,21 @@ Row `i` is the same cell in every file: the order of `pbmc3k_processed().obs_nam
 
 Source: `scanpy.datasets.pbmc3k_processed()`, the public 10x Genomics PBMC3k dataset, already QC'd, normalized and reduced to 50 principal components. It contains no lab or patient data.
 
+## Frames: what a worker sends the page while it runs
+
+Not a file, but the one data format every tab shares. While a run goes, its worker posts
+
+```js
+{ type: 'frame', runId, iter, positions, dims, ...the algorithm's own numbers }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `dims` | Coordinates per cell: 2, or 3 for a 3D picture |
+| `positions` | `Float32Array(dims * N)`, interleaved `[x0, y0, (z0), x1, y1, (z1), ...]`, transferred (not copied) |
+
+Every worker posts `dims: 2` for now. The page stores `dims` with each tab's last frame; the 2D renderer (`src/renderer.js`) refuses anything else with an error rather than draw it wrong, and scoring (`src/metrics.js`) takes `dims` so that trustworthiness and neighbors kept are measured on all of a picture's coordinates.
+
 ## `pca50.bin`: the t-SNE input
 
 | Property | Value |
@@ -91,6 +106,21 @@ Used only by the Node tests, never by the page.
 | `sklearn_trustworthiness` | `sklearn.manifold.trustworthiness(X[indices], embedding, n_neighbors=10)` |
 
 The reference run is `TSNE(n_components=2, perplexity=30, init='pca', method='exact', random_state=0, learning_rate='auto')`. Use `method='exact'` because `tsne.js` is exact t-SNE; scikit-learn's default Barnes-Hut approximation would not be a fair comparison.
+
+## `reference_3d.json`: answer keys for the 3D pictures
+
+Written by `prep/make_3d_reference.py` from `pca50.bin` and the 600 cells listed in `test_reference.json`. Used only by the Node tests.
+
+| Field | Meaning |
+| --- | --- |
+| `k` | Neighborhood size of the trustworthiness scores (10) |
+| `tsne.settings` | `TSNE(n_components=3, perplexity=30, init='pca', method='exact', random_state=0, learning_rate='auto')`, and the scikit-learn version |
+| `tsne.kl` | scikit-learn's final KL divergence |
+| `tsne.trustworthiness` | `trustworthiness(X[indices], embedding, n_neighbors=10)` |
+| `umap.settings` | `umap.UMAP(n_components=3, n_neighbors=15, min_dist=0.1, random_state=0)`, and the umap-learn version |
+| `umap.trustworthiness` | The same score for umap-learn's 3D layout |
+
+`test/tsneND.test.js` checks that `src/tsneND.js` in 3D, started from PCA, reaches a trustworthiness within 0.02 of scikit-learn's; `test/umap3d.test.js` does the same for `src/umap.js` with `nComponents: 3` against umap-learn. The pictures themselves are not compared: different optimizers reach different, equally good layouts.
 
 ## Checks the prep script must pass
 

@@ -8,6 +8,12 @@
    scale); the one accent is for the focus ring and link underlines.
    ========================================================================== */
 :root {
+  /* The 3D plot's orientation gizmo (src/renderer3d.js): the three axes in the
+     colors 3D software uses for them. Chrome around data, not data colors. */
+  --axis-x-color: #d1453b;
+  --axis-y-color: #3a9a46;
+  --axis-z-color: #2f6fd0;
+
   /* Colors: surfaces, from the outside in */
   --color-page: #e4e5e8;        /* outside the shell */
   --surface-shell: #eeeff1;     /* the sampler's body: the shell around the playground, the top bar */
@@ -1131,6 +1137,15 @@ a {
   flex: none;
   height: var(--font-size-label);
 }
+
+/* A 3D picture can be turned with the keyboard, so its canvas takes focus. */
+.plot-canvas:focus-visible,
+.compare-canvas:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.auto-rotate { margin: var(--space-2) 0 0; }
 
 .plot-canvas {
   display: block;

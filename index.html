@@ -111,7 +111,11 @@
 
         <section class="plot-panel" aria-label="Plot">
           <canvas class="plot-canvas" role="img" aria-label="Animated plot of the cells, colored by cell type"></canvas>
-          <p class="plot-hint">Scroll or pinch to zoom, drag to pan, double-click to fit. Hover a dot for <span class="plot-hint-what">its cell type</span>.</p>
+          <!-- How to move the picture: the 2D words, or (main.js swaps them when the tab's picture is 3D) the 3D ones. -->
+          <!-- Shown only while the picture is 3D. Off by default; the renderer never turns
+               it on for a visitor who asks for reduced motion. -->
+          <label class="toggle-label auto-rotate is-hidden"><input class="toggle-input auto-rotate-input" type="checkbox">Auto-rotate</label>
+          <p class="plot-hint"><span class="plot-hint-2d">Scroll or pinch to zoom, drag to pan, double-click to fit.</span><span class="plot-hint-3d is-hidden">Drag to rotate, scroll to zoom, shift-drag to pan, double-click to fit.</span> Hover a dot for <span class="plot-hint-what">its cell type</span>.</p>
         </section>
 
         <section class="controls-panel" aria-label="Controls">
@@ -175,6 +179,11 @@
         <!-- Every "10" in here (and in the legend panel above) is the scores' neighborhood
              size, in a .scoring-k span: main.js sets them all from the dataset (fewer only
              for data of under 22 cells). -->
+        <!-- Rotating one 3D picture turns every other 3D picture the same way. -->
+        <div class="toggle compare-link">
+          <label class="toggle-label"><input class="toggle-input compare-link-toggle" type="checkbox" checked aria-describedby="compare-link-hint">Link 3D cameras</label>
+          <p class="toggle-hint" id="compare-link-hint">Turning one 3D picture turns the others with it, so the same side of the data faces you in each.</p>
+        </div>
         <div class="toggle">
           <label class="toggle-label"><input class="toggle-input compare-color-toggle" type="checkbox" aria-describedby="compare-color-hint">Color by neighbor preservation</label>
           <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its <span class="scoring-k">10</span> nearest neighbors in the data are still among its <span class="scoring-k">10</span> nearest in that picture.</p>
@@ -197,6 +206,7 @@
                 <th scope="col">Trust&shy;worthiness <span class="metrics-unit">(k = <span class="scoring-k">10</span>)</span></th>
                 <th scope="col">Neighbors kept <span class="metrics-unit">(mean, k = <span class="scoring-k">10</span>)</span></th>
                 <th scope="col">Runtime</th>
+                <th scope="col">View</th>
               </tr>
             </thead>
             <tbody class="metrics-body"><!-- one row per algorithm, built by compare.js --></tbody>

@@ -11,9 +11,12 @@
 //         counts2000: { nRows, nCols, nnz, indptr, indices, data }, the raw
 //           counts as parseCsr in data.js returns them.
 //         genes2000: { genes, librarySize, hvgRank }.
-//     { type: 'start', runId, maxIter, genes, k, tol, seed }
+//     { type: 'start', runId, maxIter, genes, k, tol, seed, dims }
 //         Anything left out takes DEFAULTS in zifa.js (500 genes, K = 2).
-//         k must be 2: the latent space is drawn as it is.
+//         dims: 2 (the default) or 3, the number of latent dimensions K:
+//         the latent space is drawn as it is, so it is the picture's size.
+//         k is the older name for the same number; if it is given it must
+//         equal dims.
 //
 //   worker -> page
 //     { type: 'status', runId, phase, progress, note }
@@ -23,9 +26,12 @@
 //         note: sent with 'EM' if updateLambda in zifa.js is ever a stub again
 //           ("lambda fixed: update not written yet"), and with 'scoring',
 //           where it says what the trustworthiness is measured against.
-//     { type: 'frame', runId, iter, positions, logLikelihood, lambda }
+//     { type: 'frame', runId, iter, positions, dims, logLikelihood, lambda }
+//         dims: 2 or 3, as asked for on 'start' (= K). positions holds dims
+//         numbers per cell, interleaved [x0, y0, (z0), x1, ...] (see
+//         "Frames" in data/README.md).
 //         iter: M-steps done. Frame 0 is the starting parameters' picture.
-//         positions: Float32Array(2n) = E[z_i] for every cell, transferred.
+//         positions: Float32Array(dims * n) = E[z_i] for every cell, transferred.
 //         logLikelihood: log p(Y | the parameters of this frame). It never decreases.
 //         lambda: the dropout parameter of this frame.
 //     { type: 'metrics', runId, trustworthiness, k }
@@ -103,9 +109,9 @@ async function run(options, control) {
     stats = finishEStep(work);
     logLikelihoods.push(stats.logLikelihood);
 
-    // One frame per EM iteration: E[z] is the picture (K = 2).
+    // One frame per EM iteration: E[z] is the picture (K = dims coordinates per cell).
     const positions = new Float32Array(stats.Ez);
-    control.post({ type: 'frame', iter: iteration, positions, logLikelihood: stats.logLikelihood, lambda: params.lambda }, [positions.buffer]);
+    control.post({ type: 'frame', iter: iteration, positions, dims: settings.k, logLikelihood: stats.logLikelihood, lambda: params.lambda }, [positions.buffer]);
 
     if (hasConverged(logLikelihoods, settings.tol) || iteration === settings.maxIter) break;
     params = mStep(stats, Y);
@@ -118,7 +124,7 @@ async function run(options, control) {
     if (!(await control.checkpoint())) return;
   }
 
-  await score(control, X, stats.Ez, [lambdaNote, dropoutNote(Y, params.lambda), TRUST_NOTE]);
+  await score(control, X, stats.Ez, [lambdaNote, dropoutNote(Y, params.lambda), TRUST_NOTE], settings.k);
 }
 
 // The options of a 'start' message with the defaults filled in, checked.
@@ -128,11 +134,17 @@ function checkSettings(options, availableGenes) {
   for (const name of Object.keys(DEFAULTS)) {
     settings[name] = options[name] === undefined ? DEFAULTS[name] : options[name];
   }
+  // dims is the picture's size and K, the number of latent dimensions; `k`
+  // is the older name of K. dims left out: K is k (2 by default), so a k
+  // other than 2 is still refused with the message it always got.
+  const dims = options.dims === undefined ? 2 : options.dims;
+  if (dims !== 2 && dims !== 3) throw new RangeError(`dims must be 2 or 3, got ${JSON.stringify(dims)}`);
+  if (options.k === undefined) settings.k = dims;
   const { genes, k, maxIter, tol, seed } = settings;
   if (!(Number.isInteger(genes) && genes >= 3 && genes <= availableGenes)) {
     throw new RangeError(`genes must be an integer from 3 to ${availableGenes}, got ${genes}`);
   }
-  if (k !== 2) throw new RangeError(`k must be 2 so that the latent space can be drawn, got ${k}`);
+  if (k !== dims) throw new RangeError(`k must be ${dims} so that the latent space can be drawn, got ${k}`);
   if (!(Number.isInteger(maxIter) && maxIter > 0)) throw new RangeError(`maxIter must be a positive integer, got ${maxIter}`);
   if (!(Number.isFinite(tol) && tol >= 0)) throw new RangeError(`tol must be a number that is not negative, got ${tol}`);
   if (!Number.isInteger(seed)) throw new RangeError(`seed must be an integer, got ${seed}`);
@@ -181,10 +193,11 @@ function dropoutNote(Y, lambda) {
 // scoreAndReport of src/metrics.js), the same high-dimensional data (pca50)
 // and the same k as every other tab. `notes` are the lines to show with them
 // (nulls are skipped).
-async function score(control, X, Z, notes) {
+async function score(control, X, Z, notes, dims = 2) {
   control.status('scoring', null, notes.filter(Boolean).join(' '));
   if (!(await control.checkpoint())) return;
   await scoreAndReport(X, Z, {
+    dims,
     checkpoint: () => control.checkpoint(),
     post: (message, transfer) => control.post(message, transfer),
   });
