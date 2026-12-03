@@ -121,18 +121,19 @@
   --number-input-width: 10ch;   /* the seed and k inputs of the upload dialog */
   --progress-width: 140px;      /* a phase's progress bar in the upload dialog */
   --tab-underline: 3px;         /* no longer drawn (the selected tab is filled); kept for anything that reads it */
-  /* Side of the square plot: as large as fits in the window together with
-     what sits above and around it: the dataset bar (its height plus the
-     space above it), the tab bar (its height plus the space around it), and
-     230px for the intro, the card's label and padding, and the toolbar under
-     the plot. The status strip is below the plot now, so it is not counted. */
-  --plot-size: min(720px, max(280px, calc(100vh - 230px - var(--dataset-bar-height) - var(--space-2) - var(--tab-bar-height) - var(--space-2) - var(--space-3))));
+  /* Side of the square plot: as large as fits in the window once the
+     playground is scrolled up to it: the window's height less the top bar
+     and the plot card's own label, padding and toolbar (150px). The dataset
+     bar, the tabs and the intro above it scroll away. At most 1100px; the
+     width of the window can make it smaller still (see the layout). */
+  --plot-size: min(1100px, max(280px, calc(100vh - var(--top-bar-height) - 150px)));
   --slider-value-width: 48px;   /* the box that shows a slider's value: room for "0.99" or "auto" */
   --slider-thumb-width: 14px;   /* the slider's handle: a tall rounded rectangle */
   --slider-thumb-height: 22px;
   --slider-track: 2px;
   --swatch-size: 10px;
-  --compare-panel-min: 220px;   /* a Compare panel is never narrower than this: four across on a laptop, one on a phone */
+  --compare-panel-min: 220px;
+  --side-min: 260px;            /* the legend's and the controls' columns are never narrower than this beside the plot */   /* a Compare panel is never narrower than this: four across on a laptop, one on a phone */
   --compare-strip-height: 36px; /* the label strip under a Compare panel's picture */
   --ramp-bar-width: 120px;      /* the color bar in the Compare tab's scale legend */
   --tooltip-offset: 14px;       /* gap between the mouse and the tooltip */
@@ -147,6 +148,7 @@
 
 body {
   margin: 0;
+  overflow-x: clip;             /* the full-width playground (.shell) measures with 100vw, which counts a scrollbar */
   background: var(--color-page);
   color: var(--color-text);
   font-family: var(--font-body);
@@ -620,6 +622,10 @@ html { scroll-behavior: smooth; }               /* a link to a section glides th
 
 .shell {
   padding: var(--space-6);
+  /* The playground runs the full width of the window, whatever the page
+     around it does: the negative margins pull it out of .site's centered
+     column, keeping a small gutter at each edge. */
+  margin-inline: min(0px, calc(50% - 50vw + var(--space-3)));
   background: var(--surface-shell);
   border: var(--border);
   border-radius: var(--radius-shell);
@@ -936,47 +942,40 @@ a {
   :root { --sidebar-width: 320px; }
 }
 
-/* From 1024px: three columns, the plot in the middle. The plot's column is
-   half of what the panel has (less the two gaps), or the plot's full size
-   if that is less (a short window), and the two side columns share the rest
-   equally, so the plot is always centered. The controls are on the left,
-   what the run shows (its progress and the cell types) on the right.
-   --plot-left is where the plot's column starts: the toolbar buttons are
-   placed with it. */
+/* From 1024px: three columns, the plot in the middle, as large as the window
+   allows: its column is the plot's full size (--plot-size, set by the
+   window's height), or whatever is left once each side column has its
+   --side-min, whichever is less. The two side columns share the rest equally,
+   so the plot is always centered. The cell types are on the left, the
+   controls on the right, and the run's progress (its numbers and the KL
+   chart) runs along the bottom, the full width. --plot-left is where the
+   plot's column starts: the toolbar buttons are placed with it. */
 @media (min-width: 1024px) {
   .layout {
     --plot-column: min(
       calc(var(--plot-size) + 2 * var(--card-padding) + 2 * var(--border-width)),
-      calc((100cqw - 2 * var(--layout-gap)) / 2)
+      calc(100cqw - 2 * var(--layout-gap) - 2 * var(--side-min))
     );
     --side-column: calc((100cqw - 2 * var(--layout-gap) - var(--plot-column)) / 2);
     --plot-left: calc(var(--side-column) + var(--layout-gap));
     grid-template-columns: var(--side-column) var(--plot-column) var(--side-column);
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto;
     grid-template-areas:
-      "controls plot status"
-      "controls plot legend";
+      "legend plot   controls"
+      "status status status";
     align-items: start;
-  }
-
-  /* In a side column the progress strip is one column: the chart goes under
-     the numbers. */
-  .layout .status-panel,
-  .layout .status-panel:has(.kl-chart.is-hidden) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
-    grid-template-areas:
-      "label"
-      "state"
-      "readouts"
-      "note"
-      "chart";
   }
 
   /* The legend's title is longer when the plot is colored by neighbor
      preservation ("Neighbors kept (mean 0.123)") and can wrap in a side
      column. Two lines are kept for it either way, the text at the bottom,
      so that the panel keeps its height and the page does not move. */
+  /* The progress strip along the bottom: the numbers in one row on the
+     left, the KL chart taking the rest of the width. */
+  .layout .status-panel {
+    grid-template-columns: minmax(0, max-content) minmax(320px, 1fr);
+  }
+
   .layout .legend-title {
     display: flex;
     align-items: flex-end;
