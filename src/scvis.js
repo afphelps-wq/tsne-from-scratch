@@ -79,7 +79,15 @@ export const DEFAULTS = {
 };
 export const ENCODER_LAYERS = [128, 64, 32];          // "three hidden layers ... with 128, 64, and 32 hidden units"
 export const DECODER_LAYERS = [32, 32, 32, 64, 128];  // "five hidden layers with 32, 32, 32, 64, and 128 units"
-export const LATENT_DIM = 2;
+export const LATENT_DIM = 2;   // the default latentDim (createModel): 2, as in the paper; 3 for a 3D picture
+
+// checkLatentDim(latentDim)
+// What it is for: the sizes of picture this page can draw: 2 or 3.
+// Output: latentDim, or throws a RangeError. O(1).
+export function checkLatentDim(latentDim) {
+  if (latentDim !== 2 && latentDim !== 3) throw new RangeError(`the latent dimension must be 2 or 3, got ${JSON.stringify(latentDim)}`);
+  return latentDim;
+}
 
 // The reference code's constants.
 const ADAM_EPSILON = 0.001;       // model.py: AdamOptimizer(..., epsilon=0.001)
@@ -237,26 +245,30 @@ export function tsneLossOnBatch(P, zMean) {
  *              3. The model                  *
  **********************************************/
 
-// createModel({ inputDim, seed, learningRate })
+// createModel({ inputDim, seed, learningRate, latentDim })
 // What it is for: builds the two networks with their starting weights, and
 //   the optimizer that will train them.
-// Shapes (D = inputDim):
-//   encoder  x [B, D] -> 128 -> 64 -> 32 (ELU after each) -> zMean [B, 2] and zLogVar [B, 2]
-//   decoder  z [B, 2] -> 32 -> 32 -> 32 -> 64 -> 128 (ELU after each) -> xLoc [B, D] and xVar [B, D]
+// Shapes (D = inputDim, L = latentDim, 2 by default or 3):
+//   encoder  x [B, D] -> 128 -> 64 -> 32 (ELU after each) -> zMean [B, L] and zLogVar [B, L]
+//   decoder  z [B, L] -> 32 -> 32 -> 32 -> 64 -> 128 (ELU after each) -> xLoc [B, D] and xVar [B, D]
+//   (The paper uses L = 2; nothing in its model or objective depends on it.)
 //   dof      [D]: the Student-t degrees of freedom, one per input dimension, learned
 // Starting values (reference code, tf_helper.py): each weight matrix is
 //   normal with standard deviation sqrt(2 / fan_in), redrawn if beyond 2
 //   standard deviations (TensorFlow's truncated_normal); biases 0.1; dof 1.
 //   Drawn with mulberry32(seed), in a fixed order, so the same seed gives the
 //   same network on every machine and every backend.
-// Input:  inputDim = D; seed = integer; learningRate = Adam's step size.
-// Output: the model: { inputDim, encoder, zMean, zLogVar, decoder, xLoc,
-//         xVar, dof, variables, weights, optimizer }. Each layer is { W, b }
+// Input:  inputDim = D; seed = integer; learningRate = Adam's step size;
+//         latentDim = L, 2 or 3. With L = 2 the weights are exactly those
+//         of before latentDim existed: the same draws in the same order.
+// Output: the model: { inputDim, latentDim, encoder, zMean, zLogVar, decoder,
+//         xLoc, xVar, dof, variables, weights, optimizer }. Each layer is { W, b }
 //         of tf.Variables. `variables` lists every trainable tensor and
 //         `weights` only the matrices (what the L2 penalty applies to).
 //         Free it with disposeModel when done.
 // Cost:   about 31,000 numbers for D = 50 (124 KB as float32).
-export function createModel({ inputDim, seed = DEFAULTS.seed, learningRate = DEFAULTS.learningRate }) {
+export function createModel({ inputDim, seed = DEFAULTS.seed, learningRate = DEFAULTS.learningRate, latentDim = LATENT_DIM }) {
+  checkLatentDim(latentDim);
   const rng = mulberry32(seed);
   const variables = [];
   const weights = [];
@@ -284,9 +296,9 @@ export function createModel({ inputDim, seed = DEFAULTS.seed, learningRate = DEF
   const stack = (from, sizes) => sizes.map((size, at) => dense(at === 0 ? from : sizes[at - 1], size));
 
   const encoder = stack(inputDim, ENCODER_LAYERS);
-  const zMean = dense(ENCODER_LAYERS.at(-1), LATENT_DIM);
-  const zLogVar = dense(ENCODER_LAYERS.at(-1), LATENT_DIM);
-  const decoder = stack(LATENT_DIM, DECODER_LAYERS);
+  const zMean = dense(ENCODER_LAYERS.at(-1), latentDim);
+  const zLogVar = dense(ENCODER_LAYERS.at(-1), latentDim);
+  const decoder = stack(latentDim, DECODER_LAYERS);
   const xLoc = dense(DECODER_LAYERS.at(-1), inputDim);
   const xVar = dense(DECODER_LAYERS.at(-1), inputDim);
   const dof = tf.tidy(() => tf.variable(tf.ones([inputDim])));
@@ -295,7 +307,7 @@ export function createModel({ inputDim, seed = DEFAULTS.seed, learningRate = DEF
   // Adam (Kingma & Ba 2015) with the paper's learning rate. beta1 and beta2
   // are Adam's usual 0.9 and 0.999; epsilon is the reference code's.
   const optimizer = tf.train.adam(learningRate, 0.9, 0.999, ADAM_EPSILON);
-  return { inputDim, encoder, zMean, zLogVar, decoder, xLoc, xVar, dof, variables, weights, optimizer };
+  return { inputDim, latentDim, encoder, zMean, zLogVar, decoder, xLoc, xVar, dof, variables, weights, optimizer };
 }
 
 // disposeModel(model)
@@ -326,7 +338,7 @@ function linear({ W, b }, h) {
 //   sure is the model about it? This is q(z | x) of the paper's Methods, a
 //   normal distribution with a diagonal covariance.
 // Input:  x = tf.Tensor2D [B, D].
-// Output: { zMean, zLogVar }, each tf.Tensor2D [B, 2]. zLogVar is the log of
+// Output: { zMean, zLogVar }, each tf.Tensor2D [B, L]. zLogVar is the log of
 //         the variance, limited to [log 1e-6, log 1e10] so that exp() of it
 //         cannot underflow to 0 or overflow.
 // Cost:   O(B x (D x 128 + 128 x 64 + 64 x 32)) multiply-adds.
@@ -342,7 +354,7 @@ export function encode(model, x) {
 // What it is for: the decoder half: given a 2D position, what 50 numbers
 //   should a cell there have? The answer is a distribution per number, the
 //   Student's t of paper Eq. 1, described by a location and a variance.
-// Input:  z = tf.Tensor2D [B, 2].
+// Input:  z = tf.Tensor2D [B, L].
 // Output: { loc, variance }, each tf.Tensor2D [B, D]. variance =
 //         softplus(...) limited to [1e-6, 1e10], as in the reference code;
 //         softplus(v) = log(1 + e^v) is a smooth way to make a number positive.
@@ -413,12 +425,12 @@ export function studentLogLikelihood(x, loc, variance, dof) {
 //   z_n     = zMean_n + sqrt(zVar_n) x noise_n         the "reparameterization trick": the
 //             randomness is an input, so the gradient can flow through zMean and zVar
 //   ELBO_n  = log p(x_n | z_n) - KL[ q(z_n | x_n) || N(0, I) ]
-//   KL      = (1/2) sum over the 2 latent dimensions of (zMean^2 + zVar - log zVar - 1)
+//   KL      = (1/2) sum over the L latent dimensions of (zMean^2 + zVar - log zVar - 1)
 //             (the closed form for two normal distributions; Kingma & Welling 2014, Appendix B)
 // Input:  x     = tf.Tensor2D [B, D], the minibatch.
-//         noise = tf.Tensor2D [B, 2] of standard normal numbers.
+//         noise = tf.Tensor2D [B, L] of standard normal numbers.
 // Output: { elbo, logLikelihood, kl } = tf.Tensor1D [B] each, one value per
-//         cell, and { zMean, zLogVar } = tf.Tensor2D [B, 2], the encoder's
+//         cell, and { zMean, zLogVar } = tf.Tensor2D [B, L], the encoder's
 //         outputs (the t-SNE term and embedAll use zMean).
 //         Call inside tf.tidy: this creates many intermediate tensors.
 // Cost:   one pass through both networks, O(B x 31,000) multiply-adds.
@@ -466,7 +478,7 @@ export function klWeight(iteration, inputDim) {
 //   - The third is the L2 penalty; |W|^2 / 2 is TensorFlow's l2_loss, which
 //     the reference code uses.
 // Input:  batch = { x: Float32Array(B * D), the cells, row-major;
-//                   noise: Float32Array(B * 2), standard normal numbers;
+//                   noise: Float32Array(B * L), standard normal numbers (L = model.latentDim);
 //                   P: Float32Array(B * B) from batchP, or null }
 //         options = { tsneWeight, l2, klWeight }. With tsneWeight 0 or P
 //         null the t-SNE term is skipped entirely (tsneLossOnBatch is not called).
@@ -481,9 +493,10 @@ export function klWeight(iteration, inputDim) {
 // Cost:   a forward and a backward pass: about 100 ms for B = 512 on the CPU
 //         backend, plus O(B^2) for the t-SNE term.
 export function trainStep(model, batch, { tsneWeight = DEFAULTS.tsneWeight, l2 = DEFAULTS.l2, klWeight = 1 } = {}) {
-  const B = batch.noise.length / LATENT_DIM;
+  const L = model.latentDim ?? LATENT_DIM;
+  const B = batch.noise.length / L;
   const x = tf.tensor2d(batch.x, [B, model.inputDim]);
-  const noise = tf.tensor2d(batch.noise, [B, LATENT_DIM]);
+  const noise = tf.tensor2d(batch.noise, [B, L]);
   const useTsne = tsneWeight > 0 && batch.P !== null && batch.P !== undefined;
   const P = useTsne ? tf.tensor2d(batch.P, [B, B]) : null;
   const kept = {};    // the two parts of the loss, saved from inside the tidy below
@@ -538,13 +551,14 @@ export function trainStep(model, batch, { tsneWeight = DEFAULTS.tsneWeight, l2 =
 //             training data.
 //         batchSize = cells per pass (1024): a limit on the size of the
 //             intermediate tensors, not something the result depends on.
-// Output: Float32Array(2N) = [x0, y0, x1, y1, ...], the frame layout the
-//         renderer draws.
+// Output: Float32Array(L * N) = [x0, y0, (z0), x1, ...], the frame layout
+//         the renderer draws (L = model.latentDim).
 // Cost:   time O(N x 17,000) multiply-adds; memory O(batchSize x 128) at a
 //         time, all released (tf.tidy) before the next pass.
 export function embedAll(model, X, batchSize = 1024) {
   const N = X.length / model.inputDim;
-  const positions = new Float32Array(LATENT_DIM * N);
+  const L = model.latentDim ?? LATENT_DIM;
+  const positions = new Float32Array(L * N);
   for (let from = 0; from < N; from += batchSize) {
     const to = Math.min(N, from + batchSize);
     const means = tf.tidy(() => {
@@ -552,7 +566,7 @@ export function embedAll(model, X, batchSize = 1024) {
       const x = tf.tensor2d(X.subarray(from * model.inputDim, to * model.inputDim), [to - from, model.inputDim]);
       return encode(model, x).zMean;
     });
-    positions.set(means.dataSync(), LATENT_DIM * from);
+    positions.set(means.dataSync(), L * from);
     means.dispose();
   }
   return positions;

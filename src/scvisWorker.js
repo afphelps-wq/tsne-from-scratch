@@ -9,7 +9,7 @@
 //     { type: 'data', n, d, values }
 //         values: Float32Array(n * d), the contents of data/pca50.bin. Sent once.
 //     { type: 'start', runId, epochs, tsneWeight, perplexity, holdOut, seed,
-//       batchSize, learningRate, l2, backend }
+//       batchSize, learningRate, l2, backend, dims }
 //         Anything left out takes the paper's value (DEFAULTS in scvis.js).
 //         holdOut: true sets a seeded random 10% of the cells aside. They are
 //           not trained on; when training ends the encoder places them
@@ -17,6 +17,8 @@
 //         backend: 'webgl' (the default) or 'cpu': which TensorFlow.js
 //           backend to ask for. If WebGL cannot start in this worker (it
 //           needs OffscreenCanvas), the CPU backend is used instead.
+//         dims: 2 (the default) or 3, the size of the latent space, which
+//           is the picture.
 //
 //   worker -> page
 //     { type: 'status', runId, phase, progress, note }
@@ -30,10 +32,9 @@
 //         Only sent with holdOut: once when training starts (held-out cells
 //         hidden) and once when it ends (held-out cells drawn as rings).
 //     { type: 'frame', runId, iter, positions, dims, elbo, tsne }
-//         dims: 2 or 3, the number of coordinates per cell. positions holds
-//         dims numbers per cell, interleaved [x0, y0, (z0), x1, ...]. This
-//         worker posts dims: 2 (a third dimension comes later in the series;
-//         see "Frames" in data/README.md).
+//         dims: 2 or 3, as asked for on 'start'. positions holds dims
+//         numbers per cell, interleaved [x0, y0, (z0), x1, ...] (see
+//         "Frames" in data/README.md).
 //         iter: epochs done. Frame 0 is the untrained network's picture.
 //         positions: Float32Array(dims * n), the encoder's means for ALL cells,
 //           held-out ones included (hidden until the end by 'styles').
@@ -55,7 +56,7 @@
 import { mulberry32, randn } from './tsne.js';
 import { scoreAndReport } from './metrics.js';
 import {
-  DEFAULTS, LATENT_DIM, useTensorFlow, isTsneLossWritten, batchP, createModel, disposeModel,
+  DEFAULTS, useTensorFlow, isTsneLossWritten, batchP, createModel, disposeModel,
   trainStep, klWeight, embedAll, scaleInput, splitHoldOut, shuffleInPlace,
 } from './scvis.js';
 import { createRunControl, readMatrix } from './runControl.js';
@@ -153,11 +154,11 @@ async function run(options, control) {
     throw new RangeError(`perplexity must be between 1 and a third of the minibatch (${(B / 3).toFixed(1)}), got ${settings.perplexity}`);
   }
 
-  const model = createModel({ inputDim: D, seed: settings.seed, learningRate: settings.learningRate });
+  const model = createModel({ inputDim: D, seed: settings.seed, learningRate: settings.learningRate, latentDim: settings.dims });
   try {
     const Y = await trainModel(control, model, { X, train, held, B, tsneWeight, note, settings });
     if (!Y) return;                             // cancelled
-    await score(control, X, Y);
+    await score(control, X, Y, settings.dims);
   } finally {
     disposeModel(model);                        // also when cancelled or failed: tensors are not garbage collected
   }
@@ -176,13 +177,14 @@ async function trainModel(control, model, { X, train, held, B, tsneWeight, note,
   const rng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
   const order = train.slice();                  // the training cells, reshuffled every epoch
   // One minibatch's buffers, allocated once and refilled every step.
-  const batch = { x: new Float32Array(B * D), noise: new Float32Array(B * LATENT_DIM), P: null };
+  const dims = model.latentDim;
+  const batch = { x: new Float32Array(B * D), noise: new Float32Array(B * dims), P: null };
   const batchRows = new Array(B);               // the same cells as rows of doubles, for batchP
 
   control.status('training', 0, note);
   if (held.length > 0) postStyles(control, N, held, STYLE_HIDDEN);   // "new" cells are not shown until they are mapped
   let positions = embedAll(model, scaled);      // frame 0: what the untrained network draws
-  control.post({ type: 'frame', iter: 0, positions, dims: 2, elbo: null, tsne: null }, [positions.buffer]);
+  control.post({ type: 'frame', iter: 0, positions, dims, elbo: null, tsne: null }, [positions.buffer]);
   if (!(await control.checkpoint())) return null;
 
   let iteration = 0;                            // training steps so far, over all epochs
@@ -219,7 +221,7 @@ async function trainModel(control, model, { X, train, held, B, tsneWeight, note,
     positions = embedAll(model, scaled);
     if (epoch === epochs) final = Float64Array.from(positions);   // kept for scoring: the frame's buffer is about to be transferred
     control.post({
-      type: 'frame', iter: epoch, positions, dims: 2,
+      type: 'frame', iter: epoch, positions, dims,
       elbo: steps > 0 ? elboSum / steps : null,
       tsne: steps > 0 && tsneWeight > 0 ? tsneSum / steps : null,
     }, [positions.buffer]);
@@ -243,7 +245,7 @@ function postStyles(control, N, held, style) {
 // The options of a 'start' message with the defaults filled in, checked.
 // Throws a RangeError that names the option and the value it got.
 function checkSettings(options, N) {
-  const settings = { holdOut: false, backend: 'webgl' };
+  const settings = { holdOut: false, backend: 'webgl', dims: 2 };
   for (const name of Object.keys(DEFAULTS)) settings[name] = DEFAULTS[name];
   for (const name of Object.keys(settings)) if (options[name] !== undefined) settings[name] = options[name];
 
@@ -257,16 +259,18 @@ function checkSettings(options, N) {
   if (!Number.isInteger(seed)) throw new RangeError(`seed must be an integer, got ${seed}`);
   if (typeof holdOut !== 'boolean') throw new RangeError(`holdOut must be true or false, got ${JSON.stringify(holdOut)}`);
   if (backend !== 'webgl' && backend !== 'cpu') throw new RangeError(`backend must be 'webgl' or 'cpu', got ${JSON.stringify(backend)}`);
+  if (settings.dims !== 2 && settings.dims !== 3) throw new RangeError(`dims must be 2 or 3, got ${JSON.stringify(settings.dims)}`);
   if (N < 4) throw new RangeError(`scvis needs at least 4 cells, got ${N}`);
   return settings;
 }
 
 // The scores of the finished picture, exactly as worker.js scores t-SNE: the
 // shared scoreAndReport of src/metrics.js, on the full data, at k = 10.
-async function score(control, X, Y) {
+async function score(control, X, Y, dims = 2) {
   control.status('scoring');
   if (!(await control.checkpoint())) return;
   await scoreAndReport(X, Y, {
+    dims,
     checkpoint: () => control.checkpoint(),
     post: (message, transfer) => control.post(message, transfer),
   });
