@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summarize, createPetBridge, petWanted, wakeEllie, PET_LAUNCH_URL, PET_FLAG } from '../src/petBridge.js';
+import { summarize, createPetBridge, petWanted, wakeEllie, downloadsText, PET_LAUNCH_URL, PET_FLAG } from '../src/petBridge.js';
 
 const dataset = {
   name: 'tiny', source: 'upload', n: 4, d: 2,
@@ -202,4 +202,29 @@ test('createPetBridge: disable() stops the retries', () => {
   timers[0]();                                       // a timer that fired anyway
   assert.equal(made.length, 1);
   assert.equal(bridge.isOn(), false);
+});
+
+test('createPetBridge: settings from Ellie reach onSettings, set() sends a switch, onClose when she goes', () => {
+  const { made, Fake } = fakeSockets();
+  const got = [];
+  let closed = 0;
+  const bridge = createPetBridge(() => ({}), { WebSocketImpl: Fake, enabled: true, setTimer: () => 0, onSettings: (s) => got.push(s), onClose: () => { closed += 1; } });
+  assert.equal(bridge.set('seeDownloads', true), false, 'not open yet');
+  made[0].onopen();
+  made[0].onmessage({ data: JSON.stringify({ type: 'hello' }) });
+  made[0].onmessage({ data: 'garbage' });
+  made[0].onmessage({ data: JSON.stringify({ type: 'settings', settings: { seeDownloads: true } }) });
+  assert.deepEqual(got, [{ seeDownloads: true }]);
+  assert.equal(bridge.set('seeDownloads', false), true);
+  assert.deepEqual(made[0].sent.at(-1), { type: 'set', key: 'seeDownloads', value: false });
+  made[0].onclose();
+  assert.equal(closed, 1);
+});
+
+test('downloadsText: off, on with a count, and macOS saying no', () => {
+  assert.match(downloadsText(null), /^Off/);
+  assert.match(downloadsText({ seeDownloads: false }), /^Off/);
+  assert.equal(downloadsText({ seeDownloads: true, downloads: { access: 'ok', total: 1234 } }), "On. She can see 1,234 items: names, sizes and dates, never what's inside.");
+  assert.match(downloadsText({ seeDownloads: true, downloads: { access: 'ok', total: 1 } }), /1 item:/);
+  assert.match(downloadsText({ seeDownloads: true, downloads: { access: 'denied' } }), /Files and Folders › Electron › Downloads/);
 });

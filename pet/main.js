@@ -19,10 +19,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { loadConfig, writeDefaultConfig } from './lib/config.js';
+import { loadConfig, writeDefaultConfig, saveConfigValue } from './lib/config.js';
 import { startBridge } from './lib/bridge.js';
 import { activeTab, readPage } from './lib/chrome.js';
-import { watchFolder } from './lib/downloads.js';
+import { watchFolder, listDownloads } from './lib/downloads.js';
 import { assess } from './lib/files.js';
 import { isScienceUrl, isSiteUrl, findAccessions, geoUrl } from './lib/page.js';
 import { askPrompt, pagePrompt, runPrompt, chatMessages } from './lib/prompts.js';
@@ -31,6 +31,7 @@ import { createClaude } from './lib/claude.js';
 import { createKeystore } from './lib/keystore.js';
 import { VOICE, KEY_WINDOW, pick, isGoAway } from './lib/voice.js';
 import { createLoginItem } from './lib/loginItem.js';
+import { windowY, liftOf, loadPlace, savePlace, PLACE_FILE } from './lib/place.js';
 import { createUrlLauncher, URL_SCHEME } from './lib/urlLauncher.js';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -48,6 +49,12 @@ const chatHistory = [];     // the last few chat turns, for context
 let claude = null;
 let keystore;
 let budget;
+let bridge = null;          // the visualizer's WebSocket (lib/bridge.js)
+let downloadsWatcher = null; // lib/downloads.js watchFolder, while seeDownloads is on
+let configPath = null;
+let place = { x: null, lift: 0, parked: false };   // where she was left (lib/place.js)
+let placeFile = null;
+let dragBaseY = null;      // the strip's y when a drag began
 let loginItem = null;      // Start at login (lib/loginItem.js)
 
 // What the pet knows right now.
@@ -79,6 +86,9 @@ app.whenReady().then(() => {
   if (process.platform === 'darwin') app.dock.hide();     // a pet, not an app with a Dock icon
   const userData = app.getPath('userData');
   const configFile = path.join(userData, 'pet-config.json');
+  configPath = configFile;
+  placeFile = path.join(userData, PLACE_FILE);
+  place = loadPlace(fs, placeFile);
   writeDefaultConfig(configFile);
   config = loadConfig(configFile);
   keystore = createKeystore(path.join(userData, 'anthropic-key.bin'));
@@ -104,7 +114,7 @@ app.whenReady().then(() => {
 
   createPetWindow();
   createTray(configFile);
-  startBridge({
+  bridge = startBridge({
     port: config.port,
     allowedOrigins: config.allowedOrigins,
     onConnect: () => {
@@ -115,9 +125,11 @@ app.whenReady().then(() => {
     onDisconnect: () => { state.siteConnected = false; refreshTray(); },
     onStats,
     onWake: wake,
+    onSet: (key, value) => { if (key === 'seeDownloads') setSeeDownloads(value); },
+    getSettings: ellieSettings,
   });
   setInterval(pollChrome, config.chromePollMs);
-  watchFolder(path.join(os.homedir(), config.downloadsFolder), onDownload);
+  if (config.seeDownloads) startWatchingDownloads();
 
   if (!claude) setTimeout(() => say({ say: pick(VOICE.noKey), mood: 'curious' }), 1500);
 });
@@ -138,7 +150,7 @@ function createPetWindow() {
   const { workArea } = screen.getPrimaryDisplay();
   petWindow = new BrowserWindow({
     x: workArea.x,
-    y: workArea.y + workArea.height - WINDOW_HEIGHT,
+    y: windowY(workArea, WINDOW_HEIGHT, place.lift),
     width: workArea.width,
     height: WINDOW_HEIGHT,
     transparent: true,
@@ -155,12 +167,12 @@ function createPetWindow() {
   petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   petWindow.setIgnoreMouseEvents(true, { forward: true });         // clicks pass through, mouse moves still arrive
   petWindow.loadFile(path.join(here, 'renderer', 'index.html'));
-  petWindow.webContents.once('did-finish-load', () => petWindow.webContents.send('pet:config', { walkSpeed: config.walkSpeed }));
+  petWindow.webContents.once('did-finish-load', () => petWindow.webContents.send('pet:config', { walkSpeed: config.walkSpeed, place }));
 
-  // Keep it at the bottom when the Dock or the display changes.
+  // Keep it where she was left when the Dock or the display changes.
   screen.on('display-metrics-changed', () => {
     const area = screen.getPrimaryDisplay().workArea;
-    petWindow.setBounds({ x: area.x, y: area.y + area.height - WINDOW_HEIGHT, width: area.width, height: WINDOW_HEIGHT });
+    petWindow.setBounds({ x: area.x, y: windowY(area, WINDOW_HEIGHT, place.lift), width: area.width, height: WINDOW_HEIGHT });
   });
 }
 
@@ -189,10 +201,12 @@ function refreshTray() {
     { label: claude ? `Claude: ${budget.used()} of ${config.dailyCallCap} calls today` : 'Claude: no API key', enabled: false },
     { type: 'separator' },
     { label: away ? 'Ellie: come back' : 'Ellie: go away', click: () => (away ? comeBack() : goAway()) },
+    ...(place.parked ? [{ label: 'Ellie: walk around again', click: unpark }] : []),
     { label: 'Give me a hint', click: () => askNow() },
     { label: 'Open visualizer', click: openSite },
     { label: paused ? 'Resume watching' : 'Pause watching', click: () => { paused = !paused; refreshTray(); say({ say: pick(paused ? VOICE.paused : VOICE.resumed), mood: 'curious' }); } },
     { type: 'separator' },
+    { label: 'See Downloads', type: 'checkbox', checked: Boolean(config?.seeDownloads), click: (item) => setSeeDownloads(item.checked) },
     { label: 'Start at login', type: 'checkbox', checked: loginItemOn(), click: (item) => toggleLoginItem(item.checked) },
     { label: 'Set API key…', click: openKeyWindow },
     { label: 'Open settings file', click: () => shell.openPath(tray.configFile) },
@@ -231,6 +245,36 @@ ipcMain.on('pet:hover', (_event, over) => {
 
 ipcMain.on('pet:hint', () => askNow());
 ipcMain.on('pet:chat', (_event, text) => chat(String(text)));
+// Dragging Ellie: the strip follows the mouse up and down, and when she is
+// let go she stays there (parked) until "Walk around again" in the menu.
+ipcMain.on('pet:drag-start', () => { dragBaseY = petWindow?.getBounds().y ?? null; });
+ipcMain.on('pet:drag-move', (_event, dy) => {
+  if (!petWindow || dragBaseY === null || !Number.isFinite(dy)) return;
+  const area = screen.getPrimaryDisplay().workArea;
+  const y = windowY(area, WINDOW_HEIGHT, liftOf(area, WINDOW_HEIGHT, dragBaseY + dy));
+  const b = petWindow.getBounds();
+  if (b.y !== y) petWindow.setBounds({ x: b.x, y, width: b.width, height: b.height });
+});
+ipcMain.on('pet:drag-end', (_event, x) => {
+  dragBaseY = null;
+  if (!petWindow) return;
+  const area = screen.getPrimaryDisplay().workArea;
+  place = { x: Number.isFinite(x) ? x : null, lift: liftOf(area, WINDOW_HEIGHT, petWindow.getBounds().y), parked: true };
+  try { savePlace(fs, placeFile, place); } catch (err) { console.error('Could not save where Ellie is:', err); }
+  refreshTray();
+});
+
+// Back to walking along the bottom of the screen.
+function unpark() {
+  place = { x: null, lift: 0, parked: false };
+  try { savePlace(fs, placeFile, place); } catch (err) { console.error('Could not save where Ellie is:', err); }
+  const area = screen.getPrimaryDisplay().workArea;
+  const b = petWindow?.getBounds();
+  if (b) petWindow.setBounds({ x: b.x, y: windowY(area, WINDOW_HEIGHT, 0), width: b.width, height: b.height });
+  petWindow?.webContents.send('pet:unpark');
+  refreshTray();
+}
+
 ipcMain.on('pet:left', () => { petWindow?.setFocusable(false); petWindow?.hide(); });
 
 // The chat box needs keyboard focus; the rest of the time Ellie never takes it.
@@ -317,7 +361,7 @@ async function chat(text) {
   if (!claude) { say({ say: pick(VOICE.noKeyChat), mood: 'concerned' }); return; }
   petWindow?.webContents.send('pet:thinking');
   const page = state.tab && isScienceUrl(state.tab.url, config.scienceHosts) ? state.tab : null;
-  const messages = chatMessages(chatHistory, text, state.stats, page);
+  const messages = chatMessages(chatHistory, text, state.stats, page, config.seeDownloads ? listDownloads(downloadsDir()) : null);
   const answer = await claude.ask(messages, { urgent: true });
   refreshTray();
   if (!answer) {
@@ -394,12 +438,43 @@ function datasetActions(answer) {
 }
 
 function onDownload(name, folder) {
-  if (paused) return;
+  if (paused || !config.seeDownloads) return;
   const verdict = assess(name, folder);
   if (!verdict) return;
   const actions = [{ label: 'Show in Finder', kind: 'reveal', name }];
   if (verdict.ready) actions.push({ label: 'Open visualizer', kind: 'open-site' });
   say({ say: verdict.note, mood: verdict.ready ? 'happy' : 'curious', actions });
+}
+
+function downloadsDir() {
+  return path.join(os.homedir(), config.downloadsFolder);
+}
+
+function startWatchingDownloads() {
+  if (!downloadsWatcher) downloadsWatcher = watchFolder(downloadsDir(), onDownload);
+}
+
+// What the site's Ellie popover shows: the switch, and whether macOS lets her
+// into the folder (listing it is also what makes macOS ask the first time).
+function ellieSettings() {
+  const on = Boolean(config.seeDownloads);
+  const found = on ? listDownloads(downloadsDir(), { limit: 0 }) : null;
+  return {
+    seeDownloads: on,
+    downloads: found ? { access: found.access, total: found.total ?? null } : null,
+  };
+}
+
+// The Downloads switch, from the 🐘 menu or the site. Saved in pet-config.json.
+function setSeeDownloads(on) {
+  config.seeDownloads = Boolean(on);
+  try { saveConfigValue(configPath, 'seeDownloads', config.seeDownloads); } catch (err) { console.error('Could not save seeDownloads:', err); }
+  if (config.seeDownloads) startWatchingDownloads();
+  else { downloadsWatcher?.close(); downloadsWatcher = null; }
+  refreshTray();
+  bridge?.send({ type: 'settings', settings: ellieSettings() });
+  const access = config.seeDownloads ? ellieSettings().downloads?.access : null;
+  say({ say: !config.seeDownloads ? pick(VOICE.downloadsOff) : access === 'ok' ? pick(VOICE.downloadsOn) : VOICE.downloadsDenied, mood: access && access !== 'ok' ? 'concerned' : 'curious' });
 }
 
 process.on('unhandledRejection', (error) => console.warn('Unhandled:', error));

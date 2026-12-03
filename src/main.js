@@ -75,7 +75,7 @@ import {
 } from './limits.js';
 import { createCompare, preservationColors, readRamp, panelState, runSummary } from './compare.js';
 import { coloringOf, keptText, preservationTitle } from './coloring.js';
-import { createPetBridge, petWanted, summarize, wakeEllie, PET_HELP_URL } from './petBridge.js';
+import { createPetBridge, petWanted, summarize, wakeEllie, downloadsText, PET_HELP_URL } from './petBridge.js';
 
 /**********************************************
  *                 Settings                   *
@@ -262,8 +262,9 @@ async function init() {
   acceptDroppedFiles();
   let storage = null;
   try { storage = window.localStorage; } catch { /* blocked */ }
-  pet = createPetBridge(petSnapshot, petWanted(window.location, storage) ? {} : { enabled: false });
-  setUpEllieButton(storage);
+  const ellie = setUpEllieButton(storage);
+  const petEvents = { onSettings: (s) => ellie?.settings(s), onClose: () => ellie?.settings(null) };
+  pet = createPetBridge(petSnapshot, petWanted(window.location, storage) ? petEvents : { ...petEvents, enabled: false });
   compare = createCompare({
     view: dom.compareView,
     grid: dom.compareGrid,
@@ -505,22 +506,61 @@ function refreshCompare() {
   dom.compareSummary.textContent = currentDataset ? runSummary(entries.map((entry) => entry.kind)) : '';
 }
 
-// The Wake Ellie button in the top bar (src/petBridge.js wakeEllie): starts
-// Ellie through ellie://wake if she is installed, or walks her back in if she
-// is already connected, and says which happened under the button.
+// The Ellie button in the top bar (src/petBridge.js wakeEllie): starts Ellie
+// through ellie://wake if she is installed, or walks her back in if she is
+// already connected, and says which happened in a popover under the button.
+// While she is connected the popover also holds her switches (for now, "Let
+// Ellie see Downloads"), which she sends on connect and after every change.
+// Returns { settings(s) } for the bridge to report what Ellie sent.
 function setUpEllieButton(storage) {
   const button = document.querySelector('.ellie-button');
   const status = document.querySelector('.ellie-status');
-  if (!button || !status) return;
+  if (!button || !status) return null;
   let hideTimer = null;
-  const show = (build, ms) => {
+  let message = [];            // the popover's first line, as nodes or strings
+  let settings = null;         // Ellie's switches, or null while she is not connected
+
+  // The Downloads switch: built once, shown only while Ellie is connected.
+  const settingsBox = document.createElement('div');
+  settingsBox.className = 'ellie-settings';
+  const label = document.createElement('label');
+  label.className = 'ellie-switch';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.addEventListener('change', () => {
+    pet?.set('seeDownloads', box.checked);
+    note.textContent = 'Asking Ellie…';
+  });
+  label.append(box, ' Let Ellie see Downloads');
+  const note = document.createElement('p');
+  note.className = 'ellie-note';
+  settingsBox.append(label, note);
+
+  function render() {
+    status.replaceChildren(...message);
+    if (settings) {
+      box.checked = Boolean(settings.seeDownloads);
+      note.textContent = downloadsText(settings);
+      status.append(settingsBox);
+    }
+  }
+
+  const show = (lines, ms) => {
     clearTimeout(hideTimer);
-    status.replaceChildren(...build);
+    message = lines.map((line) => (typeof line === 'string' ? Object.assign(document.createElement('p'), { textContent: line }) : line));
+    render();
     status.hidden = false;
-    if (ms) hideTimer = setTimeout(() => { status.hidden = true; }, ms);
+    // With the switches showing, it stays open until a click elsewhere.
+    if (ms && !settings) hideTimer = setTimeout(() => { status.hidden = true; }, ms);
   };
+
+  document.addEventListener('click', (event) => {
+    if (!status.hidden && !event.target.closest('.ellie')) status.hidden = true;
+  });
+
   button.addEventListener('click', async () => {
     if (button.getAttribute('aria-busy') === 'true') return;
+    if (!status.hidden && settings) { status.hidden = true; return; }    // a second click closes it
     button.setAttribute('aria-busy', 'true');
     show(['Waking Ellie…'], 0);
     const outcome = await wakeEllie({
@@ -530,16 +570,25 @@ function setUpEllieButton(storage) {
     });
     button.removeAttribute('aria-busy');
     if (outcome === 'missing') {
+      const line = document.createElement('p');
       const link = document.createElement('a');
       link.href = PET_HELP_URL;
       link.target = '_blank';
       link.rel = 'noopener';
       link.textContent = 'How to get her';
-      show(['Ellie didn\'t answer. She\'s a Mac app you install first. ', link], 12000);
+      line.append('Ellie didn\'t answer. She\'s a Mac app you install first. ', link);
+      show([line], 12000);
     } else {
       show(['Ellie\'s here. Look at the bottom of your screen.'], 4000);
     }
   });
+
+  return {
+    settings(next) {
+      settings = next;
+      if (!status.hidden) render();
+    },
+  };
 }
 
 // What Ellie (the elephant pet) is told (src/petBridge.js): the dataset, the algorithm tab

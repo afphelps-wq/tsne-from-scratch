@@ -85,6 +85,17 @@ turning it off stays off. It takes effect at your next login, not right away.
 To turn it off: untick the menu item, or delete the plist. Only one Ellie runs
 at a time; starting a second one just brings the first back.
 
+## Moving her
+
+Drag Ellie anywhere: along the bottom, or up the screen. When you let go she
+stays there (standing, sitting, dozing) instead of walking off, and she's
+still there after a restart. A plain click still opens the chat.
+🐘 > **Ellie: walk around again** puts her back on the bottom of the screen.
+Where she is lives in `ellie-place.json` next to `pet-config.json`.
+
+A reply longer than her bubble scrolls inside it; a fade at the bottom means
+there's more.
+
 ## The Ellie button on the site
 
 The visualizer's top bar has a **🐘 Ellie** button.
@@ -96,6 +107,13 @@ The visualizer's top bar has a **🐘 Ellie** button.
   The page connects to her as soon as she is up.
 - Not installed: after 15 s the button says so and links here. That browser
   is not left trying to reach her.
+- While she's connected, the popover also has **Let Ellie see Downloads**.
+  On, she notices new downloads and, when you chat, gets the folder's newest
+  40 names with sizes and ages (never the files' contents). The line under
+  the switch says how many items she can see, or, if macOS hasn't let her in,
+  where to allow it: System Settings > Privacy & Security > Files and
+  Folders > Electron > Downloads (run from the repo she shows up as
+  "Electron"). The choice is saved in `pet-config.json`.
 
 How `ellie://` works when you run from the repository: on start, Ellie builds
 `~/Applications/Ellie Launcher.app`, a tiny AppleScript app that runs this
@@ -112,7 +130,7 @@ remove the link; the next `npm start` makes it again.
 | What you type to her | the chat box; the last 6 turns are kept in memory, never on disk | Claude |
 | Chrome's active tab | its URL and title every 4 s, through AppleScript | nowhere, unless the host is in `scienceHosts` |
 | A science page's text | read from the tab, or downloaded | Claude, once per page |
-| Downloads | file names and sizes only; files are never opened | nowhere; the notes are written by the pet itself |
+| Downloads (while **See Downloads** is on) | file names, sizes and ages only; files are never opened | Claude, the newest 40 names, only when you chat with her; new-file notes are written by the pet itself |
 | Your API key | macOS Keychain (Electron safeStorage) | api.anthropic.com only |
 
 Cells' data, positions and counts never leave the page. Pause watching from the
@@ -132,6 +150,7 @@ menu bar at any time.
 | `scienceHosts` | PubMed, PMC, bioRxiv, Nature, Cell, … | which pages it reads |
 | `allowedOrigins` | the GitHub Pages site and localhost:8000/8080 | which pages may connect |
 | `downloadsFolder` | `Downloads` | relative to your home folder |
+| `seeDownloads` | `true` | whether she looks at that folder; the site's Ellie popover and 🐘 > **See Downloads** flip it |
 | `walkSpeed` | 38 | pixels per second |
 | `port` | 47213 | must match `PET_PORT` in `src/petBridge.js` |
 

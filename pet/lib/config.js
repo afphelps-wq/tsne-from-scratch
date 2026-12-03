@@ -45,6 +45,10 @@ export const DEFAULTS = {
 
   // The folder watched for new files, relative to the home folder.
   downloadsFolder: 'Downloads',
+  // Whether Ellie looks at that folder at all: new-file notes, and the list of
+  // recent files she is given when you chat. Names and sizes only, never the
+  // files' contents. The Ellie popover on the site and the 🐘 menu flip it.
+  seeDownloads: true,
 
   // Claude. Hints are short, so effort stays low.
   model: 'claude-opus-5-5',
@@ -78,6 +82,17 @@ export function mergeConfig(defaults, mine) {
     if (Array.isArray(want) ? Array.isArray(value) : typeof value === typeof want) out[key] = value;
   }
   return out;
+}
+
+// saveConfigValue(file, key, value): change one key in pet-config.json,
+// keeping everything else she wrote there. For the switches the menu and the
+// site can flip, so the choice survives a restart.
+export function saveConfigValue(file, key, value) {
+  let mine = {};
+  try { mine = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* missing or broken: start fresh */ }
+  if (!mine || typeof mine !== 'object' || Array.isArray(mine)) mine = {};
+  mine[key] = value;
+  fs.writeFileSync(file, JSON.stringify(mine, null, 2) + '\n');
 }
 
 // Write the defaults out once, so there is a file to edit.
