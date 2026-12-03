@@ -18,8 +18,8 @@ const bubbleActions = bubble.querySelector('.bubble-actions');
 const chatForm = bubble.querySelector('.chat');
 const chatInput = bubble.querySelector('.chat-input');
 
-const WIDTH = 140;
-const PEEK_INSET = 40;                 // the peek drawing's wall is 40 px into the box
+const WIDTH = 170;
+const PEEK_INSET = 51;                 // the peek drawing's wall is 51 px into the box (x = 60 of 200)
 const PEEK_AFTER_MS = 60 * 1000;       // quiet for this long: it may wander off to peek
 const SLEEP_AFTER_MS = 5 * 60 * 1000;  // quiet for this long: it curls up
 
@@ -130,7 +130,7 @@ requestAnimationFrame(frame);
 // Above the elephant, inside the window, tail pointing at its head.
 function placeBubble() {
   const w = bubble.offsetWidth;
-  const head = x + (dir > 0 ? 112 : 28);
+  const head = x + (elephant.classList.contains('pose-sit') ? 85 : dir > 0 ? 125 : 45);
   const left = Math.max(8, Math.min(window.innerWidth - w - 8, head - 40));
   bubble.style.left = `${left}px`;
   bubble.style.setProperty('--tail', `${Math.max(14, Math.min(w - 28, head - left - 7))}px`);
