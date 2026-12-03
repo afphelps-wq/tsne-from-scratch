@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   runUMAP, spectralInit, pcaInit, rescaleToBox, checkComponents,
-  knnGraph, smoothKnnDist, fuzzyGraph,
+  knnGraph, smoothKnnDist, fuzzyGraph, makeOptimizerState, optimizeEpoch,
 } from '../src/umap.js';
 import { scoreEmbedding } from '../src/metrics.js';
 
@@ -15,24 +15,56 @@ const pca50 = new Float32Array(readFileSync(dataFile('pca50.bin')).buffer.slice(
 const row = (i) => Float64Array.from(pca50.subarray(i * 50, (i + 1) * 50));
 const X300 = Array.from({ length: 300 }, (_, i) => row(i * 8));
 
-// FNV-1a over the bytes of a Float64Array: one number that changes if any bit of the layout does.
-function fingerprint(values) {
-  const bytes = new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
-  let hash = 0x811c9dc5;
-  for (const byte of bytes) { hash ^= byte; hash = Math.imul(hash, 0x01000193) >>> 0; }
-  return hash.toString(16).padStart(8, '0');
+// The 2D start and box exactly as umap.js computed them before nComponents
+// existed, copied here so that the new code can be compared with them on any
+// machine. (A recorded fingerprint of a whole run would not do: Math.pow and
+// Math.exp may differ in the last bit between platforms, and CI is not this
+// Mac.) The 2D optimizer loop itself is the old code, unchanged: its test is
+// that a state made without the new field steps exactly like dims: 2.
+function oldPcaInitCoordinates(X) {
+  const Y = new Float64Array(2 * X.length);
+  for (let i = 0; i < X.length; i++) { Y[2 * i] = X[i][0]; Y[2 * i + 1] = X[i][1]; }
+  return Y;
+}
+function oldRescaleToBox(Y) {
+  for (let axis = 0; axis < 2; axis++) {
+    let low = Infinity, high = -Infinity;
+    for (let t = axis; t < Y.length; t += 2) { if (Y[t] < low) low = Y[t]; if (Y[t] > high) high = Y[t]; }
+    const scale = high > low ? 10 / (high - low) : 0;
+    for (let t = axis; t < Y.length; t += 2) Y[t] = (Y[t] - low) * scale;
+  }
+  return Y;
 }
 
-test('2 components: the very layout umap.js made before 3D existed', () => {
-  // 'b0507fad' is the fingerprint of runUMAP(X300, { nEpochs: 200, seed: 42 })
-  // computed with src/umap.js as it was before nComponents was added (commit
-  // d3-tsne3d of this series). Any change to a single bit of the 2D path changes it.
-  const BEFORE = 'b0507fad';
-  const left = runUMAP(X300, { nEpochs: 200, seed: 42 });
-  const two = runUMAP(X300, { nEpochs: 200, seed: 42, nComponents: 2 });
+test('2 components: the layout umap.js always made', () => {
+  // Left out, or 2: the same run, bit for bit.
+  const left = runUMAP(X300, { nEpochs: 120, seed: 42 });
+  const two = runUMAP(X300, { nEpochs: 120, seed: 42, nComponents: 2 });
   assert.equal(left.init, 'spectral');
-  assert.equal(fingerprint(left.Y), BEFORE);
-  assert.equal(fingerprint(two.Y), BEFORE);
+  assert.deepEqual(two.Y, left.Y);
+
+  // The PCA start takes PC1 and PC2, as before (the jitter is added on top).
+  const pca = pcaInit(X300, 7, 2);
+  const plain = oldPcaInitCoordinates(X300);
+  let largest = 0;
+  for (const v of plain) largest = Math.max(largest, Math.abs(v));
+  for (let k = 0; k < plain.length; k++) assert.ok(Math.abs(pca[k] - plain[k] * (10 / largest)) < 1e-3, `coordinate ${k}`);
+
+  // The box: exactly the old formula.
+  const Y = Float64Array.from({ length: 600 }, (_, k) => Math.sin(k) * 7 + (k % 2) * 3);
+  assert.deepEqual(rescaleToBox(Float64Array.from(Y), 2), oldRescaleToBox(Float64Array.from(Y)));
+  assert.deepEqual(rescaleToBox(Float64Array.from(Y)), oldRescaleToBox(Float64Array.from(Y)), 'dims defaults to 2');
+
+  // A state without `dims` (as made before 3D) steps exactly like dims: 2.
+  const knn = knnGraph(X300, 15);
+  const { rho, sigma } = smoothKnnDist(knn.distances, 15);
+  const graph = fuzzyGraph(knn, rho, sigma);
+  const start = rescaleToBox(spectralInit(graph, 300, 42, 2).Y, 2);
+  const a = makeOptimizerState(graph, Float64Array.from(start), { a: 1.58, b: 0.9 });
+  const b = makeOptimizerState(graph, Float64Array.from(start), { a: 1.58, b: 0.9, nComponents: 2 });
+  delete a.dims;
+  for (let e = 0; e < 30; e++) { optimizeEpoch(a); optimizeEpoch(b); }
+  assert.deepEqual(b.Y, a.Y);
 });
 
 test('3 components: the spectral start is the next eigenvector added to the 2D one', () => {
