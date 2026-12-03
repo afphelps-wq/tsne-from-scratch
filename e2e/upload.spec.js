@@ -475,7 +475,13 @@ test('13. the Compare tab runs the algorithms side by side: each picture is show
   // Opening an algorithm's tab makes the other runs wait (about 7 scvis
   // epochs pass in a second on a laptop; fewer than that in three seconds
   // means it waited); back on the Compare tab they go on.
-  const epoch = async () => Number((await counter.textContent()).split(' ')[0]);
+  // The epoch count in the panel's label. For a moment after the Compare tab
+  // comes back the label can still read "Paused 12 / 150", until the resumed
+  // run reports again: take the number before the " / " either way.
+  const epoch = async () => {
+    const match = /(\d+)\u00a0\/\u00a0\d+/.exec(await counter.textContent());
+    return match ? Number(match[1]) : NaN;
+  };
   const before = await epoch();
   await page.getByRole('tab', { name: 'UMAP', exact: true }).click();
   await expect(page.locator('.status-text')).toHaveText('Done');          // UMAP's own run, finished on the Compare tab
