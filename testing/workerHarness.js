@@ -16,6 +16,7 @@
 //   const messages = await worker.runToEnd(1);
 //   worker.close();     // in after()
 
+import { choiceValue } from '../src/algorithms.js';
 import { mulberry32, randn } from '../src/tsne.js';
 import { sliderLimit, limitSettings } from '../src/limits.js';
 
@@ -151,7 +152,7 @@ export function defaultOptions(entry, shape) {
     if (slider.auto) continue;                              // "Auto" is ticked: the option is left out
     options[slider.id] = Math.min(slider.default, sliderLimit(slider, shape).max);
   }
-  for (const choice of entry.choices || []) options[choice.id] = choice.default;
+  for (const choice of entry.choices || []) options[choice.id] = choiceValue(choice, choice.default);
   for (const toggle of entry.toggles || []) options[toggle.id] = toggle.default;
   return options;
 }

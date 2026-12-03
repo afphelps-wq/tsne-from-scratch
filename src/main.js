@@ -65,7 +65,7 @@
 
 import { createRenderer, STYLE } from './renderer.js';
 import { createKlChart } from './klChart.js';
-import { ALGORITHMS, SHARED_PHASES, unmetRequirement } from './algorithms.js';
+import { ALGORITHMS, SHARED_PHASES, unmetRequirement, choiceValue } from './algorithms.js';
 import {
   builtinDataset, checkDataset, capabilities, ensureCounts, dataMessage,
   labelColors, setActiveLabel as chooseLabel, activeColumn, cellText, describeDataset,
@@ -1222,10 +1222,13 @@ function buildChoices(tab) {
 }
 
 // { init: 'pca' }: the value of the selected option of every choice.
+// A choice marked `number: true` in the registry (the View choice) is sent
+// as a number (choiceValue in src/algorithms.js).
 function choiceValues(tab) {
   const values = {};
   for (const [id, inputs] of Object.entries(tab.choices)) {
-    values[id] = inputs.find((input) => input.checked).value;
+    const config = tab.config.choices.find((choice) => choice.id === id);
+    values[id] = choiceValue(config, inputs.find((input) => input.checked).value);
   }
   return values;
 }
