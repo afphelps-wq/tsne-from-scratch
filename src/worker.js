@@ -32,8 +32,12 @@
 //         'initial' is sent only for init: 'pca', while the starting picture
 //         is held on screen (PCA_HOLD_MS) before optimizing starts
 //         progress: 0..1 during 'neighbors', otherwise null
-//     { type: 'frame', runId, iter, kl, positions }
-//         positions: Float32Array(2n) = [x0, y0, x1, y1, ...], transferred
+//     { type: 'frame', runId, iter, kl, positions, dims }
+//         positions: Float32Array(dims * n) = [x0, y0, x1, y1, ...], transferred
+//         dims: 2 or 3, the number of coordinates per cell. positions holds
+//         dims numbers per cell, interleaved [x0, y0, (z0), x1, ...]. This
+//         worker posts dims: 2 (a third dimension comes later in the series;
+//         see "Frames" in data/README.md).
 //         kl: null until the first KL computation (iteration 25). Always
 //         measured against plain P, whatever the exaggeration.
 //     { type: 'metrics', runId, trustworthiness, k }
@@ -379,7 +383,7 @@ async function optimize(runId, P, startY, iterations, stepOptions, lateOptions, 
 // transferring the copy's buffer hands it to the page without a second copy.
 function postFrame(runId, state, kl) {
   const positions = new Float32Array(state.Y);
-  self.postMessage({ type: 'frame', runId, iter: state.iter, kl, positions }, [positions.buffer]);
+  self.postMessage({ type: 'frame', runId, iter: state.iter, kl, positions, dims: 2 }, [positions.buffer]);
 }
 
 // The scores of the finished picture: trustworthiness and per-cell neighbor

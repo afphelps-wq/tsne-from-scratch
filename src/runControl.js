@@ -19,7 +19,7 @@
 //         note: optional. One line of plain text about this run that the page
 //         shows under the status line until the next run starts, for example
 //         "The spectral start did not converge, so the layout starts from PCA."
-//     { type: 'frame', runId, iter, positions, ... }
+//     { type: 'frame', runId, iter, positions, dims, ... }   (dims: 2 or 3; see "Frames" in data/README.md)
 //     { type: 'metrics', runId, ... }
 //     { type: 'error', runId, message }
 //

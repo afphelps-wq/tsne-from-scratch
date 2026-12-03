@@ -29,9 +29,13 @@
 //         styles: Uint8Array(n), one renderer STYLE per cell, transferred.
 //         Only sent with holdOut: once when training starts (held-out cells
 //         hidden) and once when it ends (held-out cells drawn as rings).
-//     { type: 'frame', runId, iter, positions, elbo, tsne }
+//     { type: 'frame', runId, iter, positions, dims, elbo, tsne }
+//         dims: 2 or 3, the number of coordinates per cell. positions holds
+//         dims numbers per cell, interleaved [x0, y0, (z0), x1, ...]. This
+//         worker posts dims: 2 (a third dimension comes later in the series;
+//         see "Frames" in data/README.md).
 //         iter: epochs done. Frame 0 is the untrained network's picture.
-//         positions: Float32Array(2n), the encoder's means for ALL cells,
+//         positions: Float32Array(dims * n), the encoder's means for ALL cells,
 //           held-out ones included (hidden until the end by 'styles').
 //         elbo: mean ELBO per cell over the epoch's minibatches (null in frame 0).
 //         tsne: mean t-SNE KL over them (null in frame 0 and when the term is off).
@@ -178,7 +182,7 @@ async function trainModel(control, model, { X, train, held, B, tsneWeight, note,
   control.status('training', 0, note);
   if (held.length > 0) postStyles(control, N, held, STYLE_HIDDEN);   // "new" cells are not shown until they are mapped
   let positions = embedAll(model, scaled);      // frame 0: what the untrained network draws
-  control.post({ type: 'frame', iter: 0, positions, elbo: null, tsne: null }, [positions.buffer]);
+  control.post({ type: 'frame', iter: 0, positions, dims: 2, elbo: null, tsne: null }, [positions.buffer]);
   if (!(await control.checkpoint())) return null;
 
   let iteration = 0;                            // training steps so far, over all epochs
@@ -215,7 +219,7 @@ async function trainModel(control, model, { X, train, held, B, tsneWeight, note,
     positions = embedAll(model, scaled);
     if (epoch === epochs) final = Float64Array.from(positions);   // kept for scoring: the frame's buffer is about to be transferred
     control.post({
-      type: 'frame', iter: epoch, positions,
+      type: 'frame', iter: epoch, positions, dims: 2,
       elbo: steps > 0 ? elboSum / steps : null,
       tsne: steps > 0 && tsneWeight > 0 ? tsneSum / steps : null,
     }, [positions.buffer]);

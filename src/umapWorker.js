@@ -19,9 +19,13 @@
 //         progress: 0..1 during 'neighbors', otherwise null
 //         note: sent with 'init' if the spectral start did not converge and
 //               the layout starts from PCA instead
-//     { type: 'frame', runId, iter, positions }
+//     { type: 'frame', runId, iter, positions, dims }
+//         dims: 2 or 3, the number of coordinates per cell. positions holds
+//         dims numbers per cell, interleaved [x0, y0, (z0), x1, ...]. This
+//         worker posts dims: 2 (a third dimension comes later in the series;
+//         see "Frames" in data/README.md).
 //         iter: epochs done. Frame 0 is the starting layout, then one frame
-//         per epoch. positions: Float32Array(2n), transferred.
+//         per epoch. positions: Float32Array(dims * n), transferred.
 //     { type: 'metrics', runId, trustworthiness, k }
 //     { type: 'preservation', runId, values, mean, k }
 //         The same two scores, on the same full data and at the same k, as
@@ -187,7 +191,7 @@ function cellScales(distances, nNeighbors, N) {
 // and transferring the copy's buffer hands it to the page without a second copy.
 function postFrame(control, state) {
   const positions = new Float32Array(state.Y);
-  control.post({ type: 'frame', iter: state.epoch, positions }, [positions.buffer]);
+  control.post({ type: 'frame', iter: state.epoch, positions, dims: 2 }, [positions.buffer]);
 }
 
 // The scores of the finished picture, exactly as worker.js scores t-SNE: the
