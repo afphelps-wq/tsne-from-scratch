@@ -173,6 +173,10 @@ export async function parseMatrixMarket(file, { onProgress = null, signal = null
         `the entry is at row ${row.toLocaleString('en-US')}, column ${col.toLocaleString('en-US')}, outside the ${size.rows.toLocaleString('en-US')} x ${size.cols.toLocaleString('en-US')} matrix its size line declares.`,
         'The file is damaged, or its size line belongs to another matrix: get it again.');
     }
+    if (field === 'integer' && value > MAX_COUNT) {
+      throw new ParseError(name, line, `the count ${excerpt(bytes, valueAt, valueEnd)} is larger than any count this page can hold (${MAX_COUNT.toLocaleString('en-US')}).`,
+        'A single count this large is almost certainly an error in the file: check how it was written.');
+    }
     if (field === 'integer' && (value < 0 || value !== Math.floor(value))) {
       throw new ParseError(name, line, `the value ${excerpt(bytes, valueAt, valueEnd)} is not a count (a whole number that is not negative), but the banner says "integer".`,
         'Counts cannot be negative or fractional. If this is normalized data, export it as a CSV instead.');
@@ -298,6 +302,9 @@ export async function parseBarcodes(file) {
 /**********************************************
  *              The three files               *
  **********************************************/
+
+// The largest count a Uint32Array holds: counts are stored as 32-bit whole numbers.
+const MAX_COUNT = 4294967295;
 
 // The names 10x gives the three files, with or without .gz, and with an
 // optional prefix such as "sample1_" or "GSM123456_" (public archives add one).

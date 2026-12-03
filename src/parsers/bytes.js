@@ -79,14 +79,14 @@ export function megabytes(bytes) {
  **********************************************/
 
 // isGzip(file)
-// What it is for: tells whether a file is gzip-compressed, by its name or, if
-//   the name does not say, by its first two bytes. Every gzip file starts with
-//   the bytes 1f 8b (RFC 1952, section 2.3.1), and no text file does.
+// What it is for: tells whether a file is gzip-compressed, by its first two
+//   bytes. Every gzip file starts with the bytes 1f 8b (RFC 1952, section
+//   2.3.1), and no text file does. The name is not trusted: a file called
+//   .gz that a browser or a server has already unpacked is plain text.
 // Input:  file = a Blob or File.
 // Output: a promise of true or false.
 // Cost:   reads at most 2 bytes.
 export async function isGzip(file) {
-  if (/\.gz$/i.test(file.name || '')) return true;
   if (file.size < 2) return false;
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   return head[0] === 0x1f && head[1] === 0x8b;
@@ -94,8 +94,8 @@ export async function isGzip(file) {
 
 // openText(file)
 // What it is for: the first step of every parser: a file's content as a
-//   stream of bytes, whether or not the file is compressed. If its name ends
-//   in .gz, or its first two bytes are 1f 8b (see isGzip), the bytes are
+//   stream of bytes, whether or not the file is compressed. If its first
+//   two bytes are 1f 8b (see isGzip; the name is not trusted), the bytes are
 //   piped through the browser's own gzip decompressor,
 //   DecompressionStream('gzip'), so that what comes out is the text inside.
 // Input:  file = a Blob or File.

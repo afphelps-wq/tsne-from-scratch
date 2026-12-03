@@ -524,6 +524,12 @@ test('recognizeFiles: an incomplete 10x folder says what is missing', () => {
   assert.deepEqual(result.problems, ['Missing: barcodes.tsv or barcodes.tsv.gz (one line per cell).']);
   // A barcodes file is a .tsv, but it is never mistaken for a table upload.
   assert.equal(recognizeFiles([named('barcodes.tsv')]).kind, '10x');
+  // A table whose name only ends like one of the 10x files is a table.
+  for (const name of ['top_genes.tsv', 'pca_features.tsv', 'sorted_barcodes.tsv.gz']) {
+    const table = recognizeFiles([named(name)]);
+    assert.equal(table.kind, 'table', name);
+    assert.deepEqual(table.problems, [], name);
+  }
 });
 
 test('recognizeFiles: one table, several tables, and nothing usable', () => {

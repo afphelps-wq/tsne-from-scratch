@@ -11,20 +11,37 @@
 // active label column. setDataset() swaps it for another one: every tab is
 // then reset and is sent the new data the next time it is opened.
 //
+// The other way to color the cells: "Color by neighbor preservation", a
+// checkbox in the legend panel (and the same one on the Compare tab; the
+// two are kept in step). Each worker scores its finished picture and posts,
+// per cell, the share of its nearest neighbors the picture kept. With the
+// box ticked, a tab whose current run has been scored shows those numbers
+// on a color scale, with the scale as its legend; a tab whose run is still
+// going keeps the label colors until its scores arrive (showColoring).
+//
 // How the tabs share the page
 //   - One WebGL renderer and one canvas. Each tab keeps its last frame, its
 //     camera (pan and zoom), its readouts and its controls; showing a tab
 //     re-uploads its positions and colors (about 50 KB), so a switch is instant.
 //   - One Worker per tab, created the first time the tab is opened and sent
 //     only the parts of the dataset its registry entry lists in `needs`. Leaving a tab
-//     sends its worker 'pause'; coming back sends 'resume'. So only the tab on
-//     screen uses the CPU, and a tab you return to carries on where it stopped.
+//     for another algorithm's sends its worker 'pause'; coming back sends
+//     'resume'. So among the algorithm tabs only the one on screen uses the
+//     CPU, and a tab you return to carries on where it stopped.
 //   - The URL hash is the tab's id (index.html#t-sne), so a tab can be linked
 //     to and the browser's back button steps through the tabs visited.
 //   - After the algorithms' tabs comes one that is not an algorithm:
-//     "Compare" (src/compare.js). It shows every tab's latest finished
-//     picture side by side. It has no worker and no state of its own; this
-//     file hands it each tab's `result`, captured when a run reports 'done'.
+//     "Compare" (src/compare.js). It shows every tab's picture side by side,
+//     and while it is on screen EVERY tab counts as on screen: a run that
+//     was going when the visitor came here goes on, one that was paused
+//     because its tab was hidden resumes, and "Run all" (or a panel's own
+//     button) starts the ones that have not run. Each panel shows its tab's
+//     latest frame as it arrives. Compare has no worker and no state of its
+//     own: this file hands it what each tab holds (compareEntry). Opening an
+//     algorithm's tab from here pauses the others again.
+//     Several runs at once need several times the memory: on this tab a run
+//     only starts if it fits beside the ones already going (fitsAlongside in
+//     src/limits.js); otherwise it waits for one of them to end (pump).
 //
 // When a worker is terminated: only when it has failed. A worker that threw
 // an uncaught error may be in any state, so the next Restart terminates it and
@@ -33,8 +50,8 @@
 //     run itself when a new one arrives, and can keep what is still valid
 //     (t-SNE keeps its neighbor matrix when the perplexity has not changed,
 //     which saves about 3 s).
-//   - Hiding a tab pauses its worker but does not terminate it, so the run can
-//     resume. The cost is memory: a paused t-SNE run holds its two N x N
+//   - Hiding a tab (behind another algorithm's) pauses its worker but does
+//     not terminate it, so the run can resume. The cost is memory: a paused t-SNE run holds its two N x N
 //     matrices (112 MB at N = 2,638) until it is resumed and finishes. A
 //     finished run holds nothing that large. That is acceptable for the
 //     handful of tabs this page has; if it stops being, terminate the workers
@@ -53,8 +70,11 @@ import {
   builtinDataset, checkDataset, capabilities, ensureCounts, dataMessage,
   labelColors, setActiveLabel as chooseLabel, activeColumn, cellText, describeDataset,
 } from './dataset.js';
-import { datasetShape, sliderLimit, limitSettings, scoringK, memoryBudget, memoryProblem } from './limits.js';
-import { createCompare } from './compare.js';
+import {
+  datasetShape, sliderLimit, limitSettings, scoringK, memoryBudget, memoryProblem, estimateMemory, fitsAlongside,
+} from './limits.js';
+import { createCompare, preservationColors, readRamp, panelState, runSummary } from './compare.js';
+import { coloringOf, keptText, preservationTitle } from './coloring.js';
 import { createPetBridge, petWanted, summarize } from './petBridge.js';
 
 /**********************************************
@@ -81,7 +101,7 @@ const NO_LABEL_OPTION = { value: -1, text: 'One color (no labels)' };
 const COMPARE = {
   id: 'compare',
   label: 'Compare',
-  intro: 'The latest finished picture from each tab, side by side. Every picture is scored the same way, against the same numbers per cell, so the rows of the table can be compared. Hover a cell to find it in every picture.',
+  intro: 'Every tab\'s picture, side by side: runs go on here, all at once, and each picture moves as its run does. A finished picture is scored the same way for every algorithm, against the same numbers per cell, so the rows of the table can be compared. Hover a cell to find it in every picture.',
 };
 
 /**********************************************
@@ -101,6 +121,8 @@ const dom = {
   layout: document.querySelector('.layout'),
   compareView: document.querySelector('.compare-view'),
   compareGrid: document.querySelector('.compare-grid'),
+  compareRunAll: document.querySelector('.compare-run-all'),       // starts every algorithm that has not run on this data
+  compareSummary: document.querySelector('.compare-summary'),     // where the runs stand, in a sentence
   compareColorToggle: document.querySelector('.compare-color-toggle'),
   compareLegendList: document.querySelector('.compare-legend-list'),
   rampLegend: document.querySelector('.ramp-legend'),
@@ -125,6 +147,10 @@ const dom = {
   colorBySelect: document.querySelector('.color-by-select'),
   datasetNotes: document.querySelector('.dataset-notes'),
   datasetNotesList: document.querySelector('.dataset-notes-list'),
+  preservationLegend: document.querySelector('.preservation-legend'),   // the color scale, in place of the list
+  plotColorToggle: document.querySelector('.plot-color-toggle'),        // "Color by neighbor preservation"
+  plotColorHint: document.querySelector('.plot-color-hint'),            // what ticking it shows
+  legendWait: document.querySelector('.legend-wait'),                   // in the hint's place: why ticking it has changed nothing yet
   legendRing: document.querySelector('.legend-ring'),
   legendRingText: document.querySelector('.legend-ring-text'),
   tooltip: document.querySelector('.tooltip'),
@@ -164,6 +190,9 @@ let renderer = null;
 let pet = null;               // the link to Ellie, the elephant pet (src/petBridge.js); quiet when the pet is not running
 let currentDataset = null;    // the Dataset (src/dataset.js) every tab works on; null until PBMC3k has loaded
 let cellColors = null;        // Float32Array(3N): r, g, b of every cell, from the dataset's active label column
+let byPreservation = false;   // is "Color by neighbor preservation" ticked? One answer for the plot and the Compare tab
+let ramp = null;              // the preservation color scale as [r, g, b] stops, read from style.css on first use
+let labelTitle = dom.legendTitle.textContent;     // the legend's heading while the cells show their labels
 let active = null;            // the algorithm tab on screen, or null while the Compare tab is
 const tabs = new Map();       // algorithm id -> that tab's state, in registry order
 const tabButtons = [];        // every button of the tab bar, left to right (the algorithms', then Compare's)
@@ -191,7 +220,7 @@ function newTab(config) {
     note: null,               // a line the worker has to say about this run (status messages' `note`), or null
     error: null,              // text for the error banner, or null
     positions: null,          // the last frame: Float32Array(2N)
-    colors: null,             // Float32Array(3N), or null for the shared cell-type colors
+    colors: null,             // Float32Array(3N): the current run's neighbor-preservation colors, made when first shown; null for the shared label colors
     styles: null,             // Uint8Array(N) of renderer STYLE values from the worker, or null: every cell a dot
     view: null,               // the camera when the tab was last on screen (renderer.getView())
     chart: null,              // its line chart (src/klChart.js), if the entry has one
@@ -205,15 +234,16 @@ function newTab(config) {
     readoutRows: [],
     readoutValues: {},        // readout id -> its <dd>
     restartTimer: null,       // pending debounced restart
-    startWhenShown: false,    // a run was asked for while the tab was hidden
+    startWhenShown: false,    // a run was asked for while the tab was hidden (or while it had to wait: `held`)
     resumeWhenShown: false,   // leaving the tab paused its run
+    held: false,              // on the Compare tab: its run is waiting for another to end and free its memory
+    memoryBytes: 0,           // what the current run was estimated to need when it started (estimateMemory)
     // For the Compare tab:
     clockStart: null,         // when the current run last started or resumed computing (performance.now()), or null
     elapsedMs: 0,             // time the current run has spent computing so far, pauses not counted
     lastMetrics: null,        // the current run's 'metrics' message, once it has arrived
     lastPreservation: null,   // the current run's 'preservation' message
     lastFrame: null,          // the current run's latest 'frame' message, for Ellie (pet/)
-    result: null,             // the latest FINISHED run: see captureResult
   };
 }
 
@@ -222,13 +252,14 @@ init().catch(showPageError);
 async function init() {
   if (ALGORITHMS.length === 0) throw new Error('src/algorithms.js lists no algorithms.');
   renderer = createRenderer(dom.canvas);            // throws if WebGL is unavailable
-  renderer.enableInteraction({ onHover: showTooltip });
+  renderer.enableInteraction({ onHover: hoverPlot });
   window.addEventListener('resize', () => { renderer.resize(); resizeChart(); });
   new ResizeObserver(() => renderer.resize()).observe(dom.canvas);   // layout changes without a window resize
   new ResizeObserver(resizeChart).observe(dom.chart);
 
   buildDatasetBar();
   buildTabBar();
+  acceptDroppedFiles();
   let storage = null;
   try { storage = window.localStorage; } catch { /* blocked */ }
   pet = createPetBridge(petSnapshot, petWanted(window.location, storage) ? {} : { enabled: false });
@@ -240,9 +271,15 @@ async function init() {
     cellLegend: dom.compareLegendList,
     rampLegend: dom.rampLegend,
     algorithms: ALGORITHMS.map(({ id, label }) => ({ id, label })),
-    onRun: (id) => { location.hash = id; },         // "Run" in a panel opens that algorithm's tab
+    onRun: runFromPanel,                             // a panel's button: run that algorithm here
     onHover: showTooltip,
   });
+  dom.compareRunAll.addEventListener('click', runAll);
+  // "Color by neighbor preservation": the legend panel's checkbox and the
+  // Compare tab's are one setting. (compare.js listens to its own checkbox
+  // as well, to redraw its panels.)
+  dom.plotColorToggle.addEventListener('change', () => setColorMode(dom.plotColorToggle.checked));
+  dom.compareColorToggle.addEventListener('change', () => setColorMode(dom.compareColorToggle.checked));
   dom.restartButton.addEventListener('click', () => restart(active));
   dom.pauseButton.addEventListener('click', () => {
     active.worker.postMessage({ type: active.phase === 'paused' ? 'resume' : 'pause' });
@@ -379,6 +416,9 @@ function activate(tab) {
     compare.hide();                                  // its view goes, the one-plot layout returns
     dom.layout.classList.remove('is-hidden');
     showTooltip(null);
+    // The Compare tab let every run go on. Among the algorithm tabs only the
+    // one on screen computes: the others wait, as if their tab had been left.
+    for (const other of tabs.values()) if (other !== tab) park(other);
   } else if (active) {
     leave(active);
   }
@@ -396,9 +436,16 @@ function activate(tab) {
   else comeBack(tab);
 }
 
-// A tab is going out of view: remember its camera and stop its work.
+// A tab is going out of view behind another algorithm's: remember its camera
+// and stop its work.
 function leave(tab) {
   tab.view = renderer.getView();
+  park(tab);
+}
+
+// A tab's run has to wait, because its tab is no longer on screen: pause it,
+// to be resumed when the tab is shown again (comeBack).
+function park(tab) {
   if (tab.restartTimer !== null) {                   // a slider was moved a moment ago:
     clearTimeout(tab.restartTimer);                  // do not start that run behind the user's back,
     tab.restartTimer = null;
@@ -411,7 +458,14 @@ function leave(tab) {
   // A run the user paused themselves is not "running": it stays paused.
 }
 
-// A tab that has been open before is back on screen: carry on.
+// May this tab's run compute right now? Its own tab is on screen, or the
+// Compare tab is, which shows every tab's picture.
+function onScreen(tab) {
+  return comparing || tab === active;
+}
+
+// A tab that has been open before is back on screen (by itself, or as a
+// panel of the Compare tab): carry on.
 function comeBack(tab) {
   if (tab.startWhenShown) {
     start(tab);
@@ -421,43 +475,33 @@ function comeBack(tab) {
   }
 }
 
-// Put the Compare tab on screen. The algorithm tab that was there is left
-// exactly as when switching to another algorithm: paused and remembered.
+// Put the Compare tab on screen. The algorithm tab that was there keeps its
+// camera for when it is next shown, and its run is NOT paused: here every
+// tab counts as on screen, so the runs that were waiting for theirs carry on.
 function showCompare() {
   if (comparing) return;
-  if (active) { leave(active); active = null; }
+  if (active) {
+    active.view = renderer.getView();
+    active = null;
+  }
   comparing = true;
   selectTabButton(compareButton);
   dom.intro.textContent = COMPARE.intro;
   dom.errorBanner.classList.add('is-hidden');        // a tab's error belongs to that tab; its panel here says so
   dom.layout.classList.add('is-hidden');
   showTooltip(null);
+  for (const tab of tabs.values()) comeBack(tab);    // resume what leaving a tab paused; start what was waiting to start
   refreshCompare();
   pet?.notify('tab');
 }
 
-// Hand the Compare view what every tab has to show right now.
+// Hand the Compare view what every tab has to show right now, and bring the
+// "Run all" button and the summary line up to date.
 function refreshCompare() {
-  compare.show({
-    cellColors,
-    entries: [...tabs.values()].map((tab) => {
-      const { label } = tab.config;
-      // What a panel without a finished picture says, and what its button offers.
-      let message = 'Not run yet.';
-      let action = `Run ${label}`;
-      if (tab.unavailable) {
-        message = tab.unavailable;                   // this dataset cannot run it: say why, offer no button
-        action = '';
-      } else if (tab.error) {
-        message = `Stopped by an error: ${tab.error}`;
-        action = `Open ${label}`;
-      } else if (tab.connected) {
-        message = 'Its run is paused part-way. Open the tab to let it finish.';
-        action = `Open ${label}`;
-      }
-      return { result: tab.result, message, action };
-    }),
-  });
+  const entries = [...tabs.values()].map(compareEntry);
+  compare.show({ cellColors, entries });
+  dom.compareRunAll.disabled = !currentDataset || !entries.some((entry) => entry.kind === 'notRun');
+  dom.compareSummary.textContent = currentDataset ? runSummary(entries.map((entry) => entry.kind)) : '';
 }
 
 // What Ellie (the elephant pet) is told (src/petBridge.js): the dataset, the algorithm tab
@@ -477,22 +521,110 @@ function petSnapshot() {
       positions: active.positions,
       runtimeMs: active.elapsedMs + (active.clockStart === null ? 0 : performance.now() - active.clockStart),
     },
-    compare: [...tabs.values()].filter((tab) => tab !== active).map((tab) => ({ id: tab.config.id, label: tab.config.label, result: tab.result })),
+    compare: [...tabs.values()].filter((tab) => tab !== active).map((tab) => ({ id: tab.config.id, label: tab.config.label, result: finishedRun(tab) })),
   });
 }
 
-// A run has reported 'done': keep everything the Compare tab shows about it.
-// The arrays are the run's own (a later run makes new ones), so nothing is copied.
-function captureResult(tab) {
-  tab.result = {
-    positions: tab.positions,                        // the last frame: Float32Array(2N)
-    styles: tab.styles,                              // per-cell styles, or null
+// A tab's run if it has finished, in the shape summarize() reads; null otherwise.
+function finishedRun(tab) {
+  if (tab.phase !== 'done' || !tab.positions) return null;
+  return {
+    positions: tab.positions,
+    trustworthiness: tab.lastMetrics ? tab.lastMetrics.trustworthiness : null,
+    k: tab.lastMetrics ? tab.lastMetrics.k : null,
+    preservation: tab.lastPreservation,
+    runtimeMs: tab.elapsedMs,
+  };
+}
+
+// compareEntry(tab)
+// What it is for: one tab as its panel of the Compare tab needs it (the
+//   shape is documented at createCompare in src/compare.js): the latest
+//   frame of its current run, what that run is doing, and its scores as far
+//   as they have arrived. Nothing is copied: the arrays are the run's own.
+function compareEntry(tab) {
+  const state = panelState({
+    label: tab.config.label,
+    unavailable: tab.unavailable,
+    error: tab.error,
+    held: tab.held,
+    connected: tab.connected,
+    phase: tab.phase,
+    statusText: tab.statusText,
+    progress: progressText(tab),
+    hasPicture: tab.positions !== null,
+  });
+  return {
+    ...state,                                        // kind, message, action, status
+    runId: tab.runId,
+    positions: state.picture ? tab.positions : null,
+    styles: tab.styles,
     trustworthiness: tab.lastMetrics ? tab.lastMetrics.trustworthiness : null,
     k: tab.lastMetrics ? tab.lastMetrics.k : null,
     preservation: tab.lastPreservation,              // { values, mean, k }, or null
-    runtimeMs: tab.elapsedMs,                        // time spent computing, pauses not counted
+    runtimeMs: tab.phase === 'done' ? tab.elapsedMs : null,   // time spent computing, pauses not counted
   };
-  if (comparing) refreshCompare();                   // a run that ended just after its tab was left
+}
+
+// How far a tab's run is, as its first readout says it ("420 / 1000"): every
+// entry of the registry starts its readouts with the iteration or the epoch.
+// '' before the first frame.
+function progressText(tab) {
+  const first = tab.readoutValues[tab.config.readouts[0].id];
+  return first && first.textContent !== BLANK ? first.textContent : '';
+}
+
+// One panel's own state changed in a way that only its picture's corner
+// shows (a frame arrived): the cheap path. Anything else: refreshCompare().
+function showFrameInCompare(tab) {
+  const at = [...tabs.values()].indexOf(tab);
+  if (!compare.frame(at, tab.runId, tab.positions, compareEntry(tab).status)) refreshCompare();
+}
+
+// A panel's button was pressed. A run that failed is looked at on its own
+// tab (the whole message is there, and Restart); anything else runs here.
+function runFromPanel(id) {
+  const tab = tabs.get(id);
+  if (tab.error) location.hash = id;
+  else runHere(tab);
+}
+
+// "Run all": every algorithm that has not run on this data yet, side by side.
+function runAll() {
+  for (const tab of tabs.values()) runHere(tab);
+}
+
+// Start a tab's first run on this dataset without opening the tab: what
+// activate() does for a tab, minus putting it on screen. (Its controls are
+// built so that the run takes their values: the defaults, or whatever the
+// visitor set there earlier.)
+function runHere(tab) {
+  if (!currentDataset || tab.unavailable || tab.connected || tab.error) return;
+  if (!tab.opened) {
+    tab.opened = true;
+    buildControls(tab);
+    buildReadouts(tab);
+  }
+  applyLimits(tab);
+  connect(tab);                                      // fetches what the tab needs, then start()
+  refreshCompare();                                  // "Loading data..." in its panel meanwhile
+}
+
+// The memory the runs other than `tab`'s hold right now: the estimates of
+// those that are going, or paused part-way (a paused run keeps its tables).
+function busyBytes(tab) {
+  let bytes = 0;
+  for (const other of tabs.values()) {
+    if (other !== tab && other.worker && (isRunning(other) || other.phase === 'paused')) bytes += other.memoryBytes;
+  }
+  return bytes;
+}
+
+// A run has ended and its memory is free: on the Compare tab, start the runs
+// that were waiting for that (start() asks again whether there is room).
+function pump() {
+  if (!comparing) return;
+  for (const tab of tabs.values()) if (tab.held) start(tab);
 }
 
 // A tab is opened for the first time with the current dataset: get the parts
@@ -509,7 +641,7 @@ async function connect(tab) {
     tab.dataMessage = dataMessage(ds, tab.config.needs);
     if (tab.worker) tab.worker.postMessage(tab.dataMessage);   // a worker from an earlier dataset: new data resets it
     else startWorker(tab);
-    start(tab);                                      // waits by itself if the user has moved to another tab
+    start(tab);                                      // waits by itself if the user has moved to another algorithm's tab
   } catch (error) {
     if (ds === currentDataset) fail(tab, error);
   }
@@ -541,7 +673,10 @@ function setDataset(ds) {
   checkDataset(ds);                                  // throws a readable Error before anything is changed
   const replacing = currentDataset !== null;
   currentDataset = ds;
-  if (replacing) for (const tab of tabs.values()) resetTab(tab);
+  // Every tab starts over with new data. So does a tab that failed before
+  // there was any (the built-in data did not download): its error is not
+  // about this dataset.
+  for (const tab of tabs.values()) if (replacing || tab.error) resetTab(tab);
   for (const tab of tabs.values()) applyLimits(tab);
   showDataset();
   showAvailability();
@@ -590,12 +725,13 @@ function resetTab(tab) {
   for (const value of Object.values(tab.readoutValues)) value.textContent = BLANK;
   tab.startWhenShown = false;
   tab.resumeWhenShown = false;
+  tab.held = false;
+  tab.memoryBytes = 0;
   tab.clockStart = null;
   tab.elapsedMs = 0;
   tab.lastMetrics = null;
-  tab.lastPreservation = null;
+  tab.lastPreservation = null;                       // with positions gone too, the Compare tab has nothing of this tab's to show
   tab.lastFrame = null;
-  tab.result = null;                                 // the Compare tab has nothing of this tab's to show
 }
 
 // Which tabs can the current dataset run? One that cannot stays in the tab
@@ -626,9 +762,57 @@ function showLabels() {
   if (comparing) {
     refreshCompare();
   } else if (active) {
-    renderer.setColors(active.colors || cellColors);
+    showColoring(active);
     renderer.draw();
   }
+}
+
+// "Color by neighbor preservation" was ticked or unticked, on a tab or on
+// the Compare tab: both checkboxes show it, and the plot follows. (The
+// Compare tab redraws itself: compare.js listens to its checkbox.)
+function setColorMode(on) {
+  byPreservation = on;
+  dom.plotColorToggle.checked = on;
+  dom.compareColorToggle.checked = on;
+  if (active) {
+    showColoring(active);
+    renderer.draw();
+  }
+}
+
+// showColoring(tab)
+// What it is for: everything on the page that depends on how the cells of
+//   the tab on screen are colored: the plot's colors, which legend is shown
+//   (the label column's list, or the preservation scale with the run's
+//   mean), the line that says why a ticked box has changed nothing yet, and
+//   the plot's name for screen readers. (The hint under the plot stays as it
+//   is: a longer one would wrap onto another line and move the page.)
+// When it runs: whenever any of what it reads changes: the tab on screen
+//   (show), the checkbox (setColorMode), the label column (showLabels), the
+//   tab's scores (a 'preservation' message; a new run, which has none) and
+//   its phase (setPhase).
+// Cost:   O(N) the first time a run's scores are shown (their colors are
+//         then kept in tab.colors), and for the upload of N colors to the
+//         renderer every time.
+function showColoring(tab) {
+  const { byPreservation: shown, note } = coloringOf({ wanted: byPreservation, preservation: tab.lastPreservation, phase: tab.phase });
+  if (!shown) {
+    tab.colors = null;
+  } else if (!tab.colors) {
+    if (!ramp) ramp = readRamp(dom.layout);
+    tab.colors = preservationColors(tab.lastPreservation.values, ramp);
+  }
+  if (cellColors) renderer.setColors(tab.colors || cellColors);
+
+  dom.legendTitle.textContent = shown ? preservationTitle(tab.lastPreservation.mean) : labelTitle;
+  // Swapped, not hidden: each pair shares one place (.legend-swap in
+  // index.html), so the panel keeps its height and the page stays still.
+  dom.legendList.classList.toggle('is-swapped-out', shown);
+  dom.preservationLegend.classList.toggle('is-swapped-out', !shown);
+  dom.legendWait.textContent = note;
+  dom.plotColorHint.classList.toggle('is-swapped-out', note !== '');
+  dom.legendWait.classList.toggle('is-swapped-out', note === '');
+  dom.canvas.setAttribute('aria-label', plotLabel(tab));
 }
 
 // Color the cells by another label column of the current dataset (-1: by
@@ -691,12 +875,27 @@ function showDataset() {
 
 // "Use your own data": open the upload panel. Its code (the parsers, the
 // preview, the form) is only downloaded now, the first time it is wanted.
-async function openUpload() {
+async function openUpload(files = []) {
   if (!upload) {
     const { createUpload } = await import('./upload.js');
     upload = createUpload(dom.upload, { onDataset: setDataset, deviceMemory: navigator.deviceMemory });
   }
-  upload.open();
+  upload.openWith(files);
+}
+
+// Files dropped anywhere on the page: open the upload panel with them,
+// instead of letting the browser leave the page to show the file. (A
+// dropped folder is opened by the panel's own drop zone, which can read
+// folders: here only the files themselves are passed on.)
+function acceptDroppedFiles() {
+  const hasFiles = (event) => Array.from(event.dataTransfer ? event.dataTransfer.types : []).includes('Files');
+  window.addEventListener('dragover', (event) => { if (hasFiles(event)) event.preventDefault(); });
+  window.addEventListener('drop', (event) => {
+    if (!hasFiles(event) || event.defaultPrevented) return;
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer.files).filter((file) => file.size > 0 || file.type !== '');
+    openUpload(files).catch(showPageError);
+  });
 }
 
 // "Back to PBMC3k". Its files are already in memory (src/data.js caches
@@ -713,47 +912,78 @@ async function backToBuiltin() {
 // Sending 'start' is also how a run in progress is cancelled: the worker
 // drops the old run, and the new runId makes this page ignore any of the old
 // run's messages that are still on their way.
+//
+// A run only starts while its tab is on screen (its own tab, or the Compare
+// tab, where every tab is a panel). On the Compare tab it also has to fit in
+// memory beside the runs already going; one that does not is `held` and
+// started by pump() when a run ends.
 function start(tab) {
   clearTimeout(tab.restartTimer);
   tab.restartTimer = null;
   if (!tab.worker) return;            // a slider was moved before the data finished loading
-  if (tab !== active) {               // never compute behind the user's back:
+  if (!onScreen(tab)) {               // never compute behind the user's back:
     tab.startWhenShown = true;        // comeBack() starts it when the tab is shown again
+    return;
+  }
+  const shape = datasetShape(currentDataset);
+  const options = { ...limitSettings(tab.config, shape), ...sliderValues(tab), ...choiceValues(tab), ...toggleValues(tab) };
+  const budget = memoryBudget(navigator.deviceMemory);
+  const tooLarge = memoryProblem(tab.config, shape, options, budget);
+  const bytes = estimateMemory(tab.config, shape, options).bytes;
+  tab.held = comparing && !tooLarge && !fitsAlongside(bytes, busyBytes(tab), budget);
+  if (tab.held) {
+    tab.startWhenShown = true;        // asked again by pump(), or when its own tab is opened
+    refreshCompare();
     return;
   }
   tab.startWhenShown = false;
   tab.resumeWhenShown = false;
   tab.runId += 1;
-  const shape = datasetShape(currentDataset);
-  tab.options = { ...limitSettings(tab.config, shape), ...sliderValues(tab), ...choiceValues(tab), ...toggleValues(tab) };
+  tab.options = options;
   // Refuse a run that would not fit in memory, before it takes the tab down.
-  const tooLarge = memoryProblem(tab.config, shape, tab.options, memoryBudget(navigator.deviceMemory));
   if (tooLarge) { fail(tab, new Error(tooLarge)); return; }
+  tab.memoryBytes = bytes;
   // Until the worker reports its first phase the run counts as running, so
   // that leaving the tab in that moment still pauses it.
   tab.phase = 'starting';
   tab.elapsedMs = 0;                  // the runtime clock of this run starts now
   tab.clockStart = performance.now();
   tab.lastMetrics = null;
-  tab.lastPreservation = null;
+  tab.lastPreservation = null;        // a new run has no scores: showColoring (below) puts the label colors back
   tab.lastFrame = null;
   tab.note = null;                    // notes are about one run
   tab.error = null;
-  showStatus(tab);
-  showError(tab);
   for (const readout of tab.config.readouts) tab.readoutValues[readout.id].textContent = BLANK;
   tab.chartBacklog.length = 0;
-  if (tab.chart) tab.chart.reset();   // a new run: an empty chart
   tab.styles = null;                  // a new run: every cell a plain dot again
-  renderer.setStyles(null);
-  showLegendRing(tab);
-  renderer.setAutoFit(true);          // a new run: follow the data until the user takes over
+  if (tab === active) {
+    // The one-plot layout shows this tab: its status, chart, plot and legend.
+    showStatus(tab);
+    showError(tab);
+    if (tab.chart) tab.chart.reset();   // a new run: an empty chart
+    renderer.setStyles(null);
+    showLegendRing(tab);
+    showColoring(tab);
+    renderer.setAutoFit(true);        // a new run: follow the data until the user takes over
+  } else {
+    // Started from the Compare tab. Every tab's chart draws on the one
+    // canvas of the layout, so a tab that is not shown there must not paint:
+    // showChart() makes it a new, empty chart when it is next shown. The same
+    // for its camera: no saved view means "fit the new picture".
+    tab.chart = null;
+    tab.view = null;
+    tab.colors = null;
+  }
   tab.worker.postMessage({ type: 'start', runId: tab.runId, ...tab.options });
+  if (comparing) refreshCompare();
 }
 
 // The Restart button. The same worker is reused unless it has failed.
+// After an error the worker is replaced as well: what failed in it may be
+// cached there (a module that could not be downloaded is not fetched again
+// by the same worker), and a fresh one costs a fraction of a second.
 function restart(tab) {
-  if (tab.broken) {
+  if (tab.broken || (tab.phase === 'error' && tab.worker)) {
     tab.worker.terminate();
     startWorker(tab);
   }
@@ -786,6 +1016,8 @@ function onWorkerMessage(tab, message) {
         renderer.setPositions(message.positions);
         if (renderer.getView().autoFit) renderer.fitToData();
         renderer.draw();
+      } else if (comparing) {
+        showFrameInCompare(tab);                     // its panel moves with the run
       }
       break;
     case 'styles':
@@ -795,16 +1027,29 @@ function onWorkerMessage(tab, message) {
         renderer.setStyles(tab.styles);
         renderer.draw();
         showLegendRing(tab);
+      } else if (comparing) {
+        refreshCompare();
       }
       break;
     case 'metrics':
       tab.lastMetrics = message;
       setReadouts(tab, 'metrics', message);
+      if (comparing) refreshCompare();              // the score appears in its panel and in the table as it arrives
       if (tab === active) pet?.notify('metrics');
       break;
     case 'preservation':
-      // Per-cell neighbor preservation (src/metrics.js): kept for the Compare tab.
+      // Per-cell neighbor preservation (src/metrics.js): its mean goes in a
+      // readout, and the values are kept to color the cells by, here and on
+      // the Compare tab.
       tab.lastPreservation = { values: message.values, mean: message.mean, k: message.k };
+      tab.colors = null;                            // colors made from an earlier run's scores, if any
+      setReadouts(tab, 'preservation', message);
+      if (tab === active) {
+        showColoring(tab);
+        renderer.draw();
+      } else if (comparing) {
+        refreshCompare();
+      }
       if (tab === active) pet?.notify('metrics');
       break;
     case 'error':
@@ -1028,7 +1273,7 @@ function buildReadouts(tab) {
 }
 
 // Show the fields of one worker message in the readouts that ask for them.
-// `from` is the message type: 'frame' or 'metrics'.
+// `from` is the message type: 'frame', 'metrics' or 'preservation'.
 function setReadouts(tab, from, message) {
   for (const config of tab.config.readouts) {
     if (config.from !== from) continue;
@@ -1084,7 +1329,6 @@ function resizeChart() {
 function show(tab) {
   selectTabButton(tab.button);
   dom.intro.textContent = introFor(tab);
-  dom.canvas.setAttribute('aria-label', plotLabel(tab));
 
   dom.readouts.replaceChildren(...tab.readoutRows);
   dom.sliderList.replaceChildren(...tab.sliderRows);
@@ -1094,8 +1338,9 @@ function show(tab) {
   showError(tab);
   showChart(tab);
 
-  // The shared plot: this tab's colors, styles, last positions and camera.
-  if (cellColors) renderer.setColors(tab.colors || cellColors);
+  // The shared plot: this tab's colors (and the legend that explains them),
+  // styles, last positions and camera.
+  showColoring(tab);
   renderer.setStyles(tab.styles);
   showLegendRing(tab);
   renderer.setPositions(tab.positions || NO_POINTS);
@@ -1106,7 +1351,7 @@ function show(tab) {
 }
 
 function setPhase(tab, next) {
-  const changed = tab.phase !== next;
+  const changed = tab.phase !== next;                // some phases report again and again, with their progress
   tab.phase = next;
   tab.statusText = tab.config.phases[next] || SHARED_PHASES[next] || next;
   // The runtime clock runs while the worker computes and stops while it is
@@ -1114,8 +1359,13 @@ function setPhase(tab, next) {
   // "runtime" is time spent computing, however often the run was interrupted.
   if (next === 'paused' || next === 'stopped' || next === 'done') stopClock(tab);
   else if (tab.clockStart === null) tab.clockStart = performance.now();   // computing again after a pause
-  if (next === 'done') captureResult(tab);
-  if (tab === active) showStatus(tab);
+  if (tab === active) {
+    showStatus(tab);
+    if (byPreservation) showColoring(tab);          // its waiting line depends on the phase
+  } else if (comparing && changed) {
+    refreshCompare();                                // its panel says what the run is doing; 'done' brings its runtime
+  }
+  if (next === 'done' || next === 'stopped') pump();   // its memory is free: a run that was waiting for it may start
   if (tab === active && changed) pet?.notify(next === 'done' ? 'done' : 'phase');   // workers repeat their phase; the pet hears changes only
 }
 
@@ -1142,7 +1392,10 @@ function fail(tab, error) {
   tab.phase = 'error';
   tab.error = error.message;
   tab.statusText = 'Stopped by an error';
+  tab.held = false;
   if (tab === active) { showStatus(tab); showError(tab); }
+  if (comparing) refreshCompare();                   // its panel says so, and offers to open the tab
+  pump();                                            // whatever it held is free
 }
 
 // Errors go in the banner at the top of the panel, where they can be seen.
@@ -1170,7 +1423,13 @@ function plotLabel(tab) {
   const column = currentDataset ? activeColumn(currentDataset) : null;
   let by = 'colored by cell type';                   // the built-in data, and before any data has arrived
   if (currentDataset && currentDataset.source !== 'builtin') by = column ? `colored by ${column.name}` : 'all in one color';
+  if (showsPreservation(tab)) by = 'colored by neighbor preservation';
   return `Animated ${tab.config.label} plot of the cells, ${by}`;
+}
+
+// Is the plot of this tab colored by neighbor preservation right now?
+function showsPreservation(tab) {
+  return coloringOf({ wanted: byPreservation, preservation: tab.lastPreservation, phase: tab.phase }).byPreservation;
 }
 
 // The categories of the active label column and their colors, in the legend
@@ -1179,6 +1438,7 @@ function plotLabel(tab) {
 function buildLegend(ds) {
   const column = activeColumn(ds);
   const title = column ? column.name : 'No labels';
+  labelTitle = title;                                // showColoring puts another heading in its place while the plot shows neighbor preservation
   dom.legendTitle.textContent = title;               // the heading of the one-plot legend
   dom.compareLegendList.setAttribute('aria-label', title);   // the Compare tab's legend has no heading: it is named this way
   for (const list of [dom.legendList, dom.compareLegendList]) {
@@ -1199,9 +1459,21 @@ function showLegendRing(tab) {
   dom.legendRingText.textContent = hasRings ? tab.config.ringLabel : '';
 }
 
+// The mouse is over a cell of the one plot (or over none). While the plot
+// is colored by neighbor preservation the tooltip also says how many of its
+// neighbors that cell kept.
+function hoverPlot(index, clientX, clientY) {
+  let detail = '';
+  if (index !== null && active && showsPreservation(active)) {
+    const { values, k } = active.lastPreservation;
+    if (index < values.length) detail = keptText(values[index], k);
+  }
+  showTooltip(index, clientX, clientY, detail);
+}
+
 // Called by a renderer at most once per frame: the point under the mouse (or
 // null) and where the mouse is. `detail` is an optional second fact about the
-// cell (the Compare tab adds one).
+// cell (how many neighbors it kept, while that is what the colors show).
 function showTooltip(index, clientX, clientY, detail = '') {
   if (index === null || !currentDataset || index >= currentDataset.n) {
     dom.tooltip.classList.add('is-hidden');

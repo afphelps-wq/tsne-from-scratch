@@ -129,9 +129,27 @@
             <label class="color-by-label" for="color-by-select">Color by</label>
             <select class="color-by-select" id="color-by-select"></select>
           </div>
-          <ul class="legend-list"><!-- built by main.js from the dataset's active label column --></ul>
+          <!-- The list, or the scale that takes its place while the plot is colored by
+               neighbor preservation. Both lie in the same place (.legend-swap) and the one
+               not in use is only made invisible (.is-swapped-out), so the panel is as tall
+               with either: the page does not move when a run's scores arrive. -->
+          <div class="legend-swap">
+            <ul class="legend-list"><!-- built by main.js from the dataset's active label column --></ul>
+            <p class="preservation-legend is-swapped-out"><span>0 of <span class="scoring-k">10</span> kept</span><span class="ramp-legend-bar"></span><span>all <span class="scoring-k">10</span> kept</span></p>
+          </div>
           <!-- What a ring means, shown only while some cells are drawn as rings. -->
           <p class="legend-ring is-hidden"><span class="legend-swatch legend-swatch-ring"></span><span class="legend-ring-text"></span></p>
+          <!-- The same question as the Compare tab's checkbox, with one answer for both
+               (main.js keeps the two in step). It applies to a finished, scored run:
+               until then the cells keep their colors, and .legend-wait says why in the
+               place of the hint. -->
+          <div class="toggle legend-toggle">
+            <label class="toggle-label"><input class="toggle-input plot-color-toggle" type="checkbox" aria-describedby="plot-color-hint">Color by neighbor preservation</label>
+            <div class="legend-swap">
+              <p class="toggle-hint plot-color-hint" id="plot-color-hint">How many of a cell's <span class="scoring-k">10</span> nearest neighbors in the data are still among its <span class="scoring-k">10</span> nearest in this picture.</p>
+              <p class="toggle-hint legend-wait is-swapped-out" role="status"></p>
+            </div>
+          </div>
           <!-- Everything that was done to uploaded data on its way in. Hidden for the built-in data. -->
           <details class="dataset-notes is-hidden">
             <summary class="dataset-notes-summary">About this dataset</summary>
@@ -142,8 +160,17 @@
 
       <!-- The Compare tab's view, shown in place of the grid above. src/compare.js fills it. -->
       <div class="compare-view is-hidden">
-        <!-- Every "10" in here is the scores' neighborhood size, in a .scoring-k span:
-             main.js sets them all from the dataset (fewer only for data of under 22 cells). -->
+        <!-- Runs go on while this tab is shown, all at once, and every panel moves with
+             its run. "Run all" starts the algorithms that have not run on this data
+             (a panel's own button starts just that one); the line next to it says
+             where the runs stand. -->
+        <div class="compare-actions">
+          <button class="button button-primary compare-run-all" type="button" disabled>Run all</button>
+          <p class="compare-summary" role="status"></p>
+        </div>
+        <!-- Every "10" in here (and in the legend panel above) is the scores' neighborhood
+             size, in a .scoring-k span: main.js sets them all from the dataset (fewer only
+             for data of under 22 cells). -->
         <div class="toggle">
           <label class="toggle-label"><input class="toggle-input compare-color-toggle" type="checkbox" aria-describedby="compare-color-hint">Color by neighbor preservation</label>
           <p class="toggle-hint" id="compare-color-hint">Colors each cell, in each picture, by how many of its <span class="scoring-k">10</span> nearest neighbors in the data are still among its <span class="scoring-k">10</span> nearest in that picture.</p>
@@ -171,7 +198,7 @@
             <tbody class="metrics-body"><!-- one row per algorithm, built by compare.js --></tbody>
           </table>
         </div>
-        <p class="compare-note">Trustworthiness is 1 when every cell's <span class="scoring-k">10</span> nearest neighbors in the picture are also among its <span class="scoring-k">10</span> nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its <span class="scoring-k">10</span> nearest in the data, the share still among its <span class="scoring-k">10</span> nearest in the picture, averaged over cells. Both are measured against the numbers the tabs were given (for PBMC3k, its 50 principal components), for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js.</p>
+        <p class="compare-note">Trustworthiness is 1 when every cell's <span class="scoring-k">10</span> nearest neighbors in the picture are also among its <span class="scoring-k">10</span> nearest in the data, and falls the farther away in the data a picture's false neighbors really are. Neighbors kept: of its <span class="scoring-k">10</span> nearest in the data, the share still among its <span class="scoring-k">10</span> nearest in the picture, averaged over cells. Both are measured against the numbers the tabs were given (for PBMC3k, its 50 principal components), for every algorithm. Runtime is the time the tab spent computing in this browser, pauses not counted; the first scvis run includes downloading TensorFlow.js. Runs that go at the same time share the processor: on a machine with fewer free cores than runs, each takes longer than it would alone.</p>
       </div>
     </div>
 
@@ -244,8 +271,8 @@
       </div>
       <div class="card stat-tile">
         <p class="stat-label">Tests passing</p>
-        <p class="stat-value">431</p>
-        <p class="stat-caption">Unit tests, plus 11 in a real browser.</p>
+        <p class="stat-value">456</p>
+        <p class="stat-caption">Unit tests, plus 16 in a real browser.</p>
       </div>
     </div>
     <p class="step-prose section-prose"></p>

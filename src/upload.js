@@ -59,7 +59,8 @@ const DEFAULT_K = 8;
 //           error, progressList, loadButton, cancelButton
 //         onDataset(dataset) = called with the loaded Dataset (src/dataset.js).
 //         deviceMemory = navigator.deviceMemory (GB), or undefined.
-// Output: { open() }.
+// Output: { open(), openWith(files) }: openWith opens the panel and takes
+//         those files, as if they had been chosen in it.
 // Cost:   the worker is created the first time something is chosen, not before.
 export function createUpload(parts, { onDataset, deviceMemory }) {
   let worker = null;
@@ -68,6 +69,7 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
   let inspection = null;       // the worker's quick look at them (inspect() in src/ingest.js)
   let roles = [];              // for a table: one role per column
   let running = false;         // is a load under way?
+  let looking = false;         // is the worker looking at the files (a first look, or after a change of delimiter or header)?
   let lastPhase = null;        // the phase whose progress bar is filling
   const bars = new Map();      // phase -> its <progress>
 
@@ -98,6 +100,14 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
     parts.dropZone.classList.remove('is-over');
     choose(await filesFromDataTransfer(event.dataTransfer));
   });
+  // Files dropped anywhere else on the dialog count as dropped on the zone,
+  // rather than being opened by the browser in place of the page.
+  parts.dialog.addEventListener('dragover', (event) => event.preventDefault());
+  parts.dialog.addEventListener('drop', async (event) => {
+    if (event.defaultPrevented) return;              // the drop zone has taken it
+    event.preventDefault();
+    choose(await filesFromDataTransfer(event.dataTransfer));
+  });
 
   render();
 
@@ -109,8 +119,13 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
     if (!worker) {
       worker = new Worker(WORKER, { type: 'module' });
       worker.onmessage = ({ data }) => onWorkerMessage(data);
-      worker.onerror = (event) => fail(event.message || 'The background worker could not start.');
+      worker.onerror = (event) => {
+        worker.terminate();
+        worker = null;                               // the next job gets a fresh worker
+        fail(event.message || 'The background worker could not start.');
+      };
     }
+    if (message.type === 'inspect') looking = true;
     runId += 1;
     worker.postMessage({ ...message, runId });
   }
@@ -119,6 +134,7 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
     if (message.runId !== runId) return;             // an answer to a job that has been replaced
     switch (message.type) {
       case 'inspection':
+        looking = false;
         inspection = message.inspection;
         adopt();
         render();
@@ -173,6 +189,7 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
     if (id === 'delimiter' || id === 'hasHeader') {
       // The columns themselves change: the worker has to look again.
       post({ type: 'inspect', files, overrides: { delimiter: tableControls.delimiter.get(), hasHeader: tableControls.hasHeader.get() } });
+      render();                                      // Load waits for the new look (render reads `looking`)
       return;
     }
     if (id === 'orientation') {
@@ -222,6 +239,7 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
   // A load (or a look) could not go on: say why, and give the form back.
   function fail(message) {
     running = false;
+    looking = false;
     render();
     showError(message);
   }
@@ -264,7 +282,7 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
     renderSize();
     const planProblems = inspection && inspection.sniffed ? currentPlan().problems : [];
     const ready = Boolean(inspection) && inspection.kind !== 'none' && inspection.problems.length === 0 && planProblems.length === 0;
-    parts.loadButton.disabled = running || !ready;
+    parts.loadButton.disabled = running || looking || !ready;   // not while a new look is on its way: the form would not match it
     parts.loadButton.textContent = running ? 'Loading...' : 'Load dataset';
     parts.cancelButton.classList.toggle('is-hidden', !running);
     parts.progressList.classList.toggle('is-hidden', !running);
@@ -277,7 +295,8 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
     if (files.length === 0) {
       parts.recognized.replaceChildren();
     } else if (!inspection) {
-      parts.recognized.replaceChildren(element('li', 'recognized-item', 'Looking at the files...'));
+      // Looking, or the look failed (its error is shown under the form).
+      parts.recognized.replaceChildren(...(looking ? [element('li', 'recognized-item', 'Looking at the files...')] : []));
     } else {
       parts.recognized.replaceChildren(...inspection.files.map(({ name, text }) => {
         const item = element('li', 'recognized-item');
@@ -359,7 +378,9 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
           const candidates = currentLabels();
           labelChoice = candidates.length > 0 ? candidates[0].name : NO_LABELS;
         }
-        render();
+        render();                                    // rebuilds this list: put the keyboard focus back where it was
+        const again = document.getElementById(id);
+        if (again) again.focus();
       });
       const item = element('div', 'role');
       item.append(label, element('span', 'role-about', about), select);
@@ -481,6 +502,10 @@ export function createUpload(parts, { onDataset, deviceMemory }) {
   return {
     open() {
       if (!parts.dialog.open) parts.dialog.showModal();
+    },
+    openWith(chosen) {
+      if (!parts.dialog.open) parts.dialog.showModal();
+      if (chosen.length > 0) choose(chosen);
     },
   };
 }

@@ -1,10 +1,18 @@
-// The Compare tab: the latest finished picture of every algorithm side by
-// side, with the scores every worker computes the same way (src/metrics.js).
+// The Compare tab: every algorithm's picture side by side, live while its
+// run is going and after, with the scores every worker computes the same way
+// (src/metrics.js) once a run has finished.
 //
 //   const compare = createCompare({ view, grid, tableBody, colorToggle, cellLegend, rampLegend,
 //                                   algorithms, onRun, onHover });
 //   compare.show({ entries, cellColors });   // (re)draw everything from the page's state
+//   compare.frame(at, runId, positions, status);   // one panel's next frame, cheaply
 //   compare.hide();
+//
+// While this tab is on screen the page lets every run go on at once (see
+// "How the tabs share the page" in src/main.js), so up to four pictures move
+// together. A panel's picture is its tab's latest frame, whatever the run's
+// state; what the run is doing is written in a corner of the picture until
+// it has finished.
 //
 // One WebGL canvas per algorithm, not one canvas cut into viewports. Why:
 //   - Each panel is then an ordinary src/renderer.js renderer: its own
@@ -31,6 +39,7 @@
 // and the legend bar (a CSS gradient of the same property) cannot disagree.
 
 import { createRenderer } from './renderer.js';
+import { keptText } from './coloring.js';
 
 const BLANK = '–';      // a table cell with nothing to show yet
 
@@ -44,22 +53,37 @@ const BLANK = '–';      // a table cell with nothing to show yet
 //         cellLegend  the legend of cell types (shown with cell-type colors)
 //         rampLegend  the legend of the preservation scale (shown with the toggle on)
 //         algorithms  [{ id, label }] in tab order
-//         onRun(id)   called when a panel's button is pressed: open that tab
+//         onRun(id)   called when a panel's button is pressed: main.js starts
+//                     that algorithm here, or opens its tab if it has failed
 //         onHover(index | null, clientX, clientY, detail)
 //                     called with the cell under the mouse in any panel;
 //                     detail is a line of text about it, or '' (for the tooltip)
-// Output: { show({ entries, cellColors }), hide() }
-//         entries = one per algorithm, in the same order:
-//           { result, message, action }
-//           result  = null, or the tab's latest finished run:
-//                     { positions: Float32Array(2N), styles: Uint8Array | null,
-//                       trustworthiness, k,
-//                       preservation: { values: Float32Array(N), mean, k } | null,
-//                       runtimeMs }
-//           message = what to say in the panel while there is no result
-//           action  = the text of its button, or '' for no button
-//         cellColors = Float32Array(3N): each cell's cell-type color.
+// Output: { show({ entries, cellColors }), frame(at, runId, positions, status), hide() }
+//         entries = one per algorithm, in the same order, each the state of
+//         that tab's current run:
+//           { runId, positions, styles, status, trustworthiness, k,
+//             preservation, runtimeMs, message, action }
+//           runId     = which run the picture belongs to. A picture of
+//                       another run than the one last shown is fitted to
+//                       the panel again; the same run keeps the user's zoom.
+//           positions = Float32Array(2N), the run's latest frame, or null
+//                       when there is nothing to draw (not run yet, still
+//                       loading, failed, or the data cannot run it)
+//           styles    = Uint8Array(N) | null, as renderer.setStyles takes
+//           status    = what the run is doing, in a few characters ("420 /
+//                       1000", "Scoring the result..."), shown in a corner
+//                       of the picture; '' once it has finished
+//           trustworthiness, k  = the run's score once it has one, else null
+//           preservation = { values: Float32Array(N), mean, k } | null
+//           runtimeMs = time spent computing, once the run has finished, else null
+//           message   = what to say in the panel while there is no picture
+//           action    = the text of its button, or '' for no button
+//         cellColors = Float32Array(3N): each cell's label color.
+//         frame() is for the frames of a run whose picture a panel already
+//         shows: it returns false, having done nothing, if the panel shows
+//         no picture or another run's, and the caller then calls show().
 // Cost:   show() re-uploads every panel's positions and colors: O(panels x N).
+//         frame() uploads one panel's positions: O(N).
 export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, rampLegend, algorithms, onRun, onHover }) {
   const panels = algorithms.map((algorithm) => buildPanel(algorithm));
   const rows = algorithms.map((algorithm) => buildRow(algorithm));
@@ -84,10 +108,13 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
     button.addEventListener('click', () => onRun(id));
     const empty = element('div', 'compare-empty');
     empty.append(message, button);
+    // What the run is doing, in a corner of the picture, until it has finished.
+    const status = element('p', 'compare-status is-hidden');
     const section = element('section', 'compare-panel');
     section.setAttribute('aria-labelledby', title.id);
-    section.append(title, canvas, empty);
-    return { id, label, section, title, canvas, empty, message, button, renderer: null, shown: null };
+    section.append(title, canvas, status, empty);
+    // shown = the entry whose picture the panel shows, or null for none.
+    return { id, label, section, title, canvas, status, empty, message, button, renderer: null, shown: null };
   }
 
   // One row of the scores table.
@@ -119,10 +146,10 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
       if (other !== panel && other.renderer) other.renderer.setHighlight(index);
     }
     let detail = '';
-    const result = panel.shown;
-    if (index !== null && colorToggle.checked && result && result.preservation) {
-      const { values, k } = result.preservation;
-      detail = `${Math.round(values[index] * k)} of ${k} neighbors kept in ${panel.label}`;
+    const entry = panel.shown;
+    if (index !== null && colorToggle.checked && entry && entry.preservation) {
+      const { values, k } = entry.preservation;
+      detail = `${keptText(values[index], k)} in ${panel.label}`;
     }
     onHover(index, clientX, clientY, detail);
   }
@@ -136,32 +163,55 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
     if (byPreservation && !ramp) ramp = readRamp(view);
 
     panels.forEach((panel, at) => {
-      const { result, message, action } = next.entries[at];
-      panel.canvas.classList.toggle('is-hidden', !result);
-      panel.empty.classList.toggle('is-hidden', Boolean(result));
-      panel.message.textContent = result ? '' : message;
-      panel.button.textContent = result ? '' : action;
+      const entry = next.entries[at];
+      const pictured = entry.positions !== null;
+      panel.canvas.classList.toggle('is-hidden', !pictured);
+      panel.empty.classList.toggle('is-hidden', pictured);
+      panel.message.textContent = pictured ? '' : entry.message;
+      panel.button.textContent = pictured ? '' : entry.action;
+      panel.button.classList.toggle('is-hidden', pictured || !entry.action);   // nothing to press: no button
+      showStatus(panel, pictured ? entry.status : '');
       // The score for the panel's label strip: style.css prints data-trust after the name.
-      panel.title.dataset.trust = result && result.trustworthiness !== null ? result.trustworthiness.toFixed(3) : '';
-      panel.button.classList.toggle('is-hidden', !action);   // an algorithm the dataset cannot run: nothing to press
+      panel.title.dataset.trust = entry.trustworthiness !== null ? entry.trustworthiness.toFixed(3) : '';
 
       const row = rows[at];
-      row.trust.textContent = result && result.trustworthiness !== null ? result.trustworthiness.toFixed(3) : BLANK;
-      row.kept.textContent = result && result.preservation ? result.preservation.mean.toFixed(3) : BLANK;
-      row.runtime.textContent = result ? formatRuntime(result.runtimeMs) : BLANK;
+      row.trust.textContent = entry.trustworthiness !== null ? entry.trustworthiness.toFixed(3) : BLANK;
+      row.kept.textContent = entry.preservation ? entry.preservation.mean.toFixed(3) : BLANK;
+      row.runtime.textContent = entry.runtimeMs !== null ? formatRuntime(entry.runtimeMs) : BLANK;
 
-      if (!result) { panel.shown = null; return; }
+      const before = panel.shown;
+      panel.shown = pictured ? entry : null;
+      if (!pictured) return;
       const renderer = rendererFor(panel);
-      // Colors: the cell types, or this picture's own neighbor preservation.
-      // (A result scored without preservation keeps its cell-type colors.)
-      const colors = byPreservation && result.preservation ? preservationColors(result.preservation.values, ramp) : next.cellColors;
+      // Colors: the labels, or this picture's own neighbor preservation once
+      // its run has been scored. (A run that is still going has no scores
+      // and keeps the label colors, as on its own tab.)
+      const colors = byPreservation && entry.preservation ? preservationColors(entry.preservation.values, ramp) : next.cellColors;
       renderer.setColors(colors);
-      renderer.setStyles(result.styles);
-      renderer.setPositions(result.positions);
-      if (panel.shown !== result) renderer.setAutoFit(true);    // a new picture: fit it; an old one keeps the user's zoom
-      panel.shown = result;
+      renderer.setStyles(entry.styles);
+      renderer.setPositions(entry.positions);
+      if (!before || before.runId !== entry.runId) renderer.setAutoFit(true);   // another run's picture: fit it; the same run keeps the user's zoom
       renderer.resize();                          // measures the canvas, fits if asked to, and draws
     });
+  }
+
+  // The next frame of the run whose picture panel `at` already shows.
+  function frame(at, runId, positions, status) {
+    const panel = panels[at];
+    if (!state || !panel.shown || panel.shown.runId !== runId) return false;
+    panel.shown.positions = positions;            // so that a later show(state) draws this frame, not an older one
+    panel.shown.status = status;
+    showStatus(panel, status);
+    panel.renderer.setPositions(positions);
+    if (panel.renderer.getView().autoFit) panel.renderer.fitToData();   // follow the picture until the user takes over
+    panel.renderer.draw();
+    return true;
+  }
+
+  // The line over a panel's picture: what its run is doing, or nothing.
+  function showStatus(panel, text) {
+    if (panel.status.textContent !== text) panel.status.textContent = text;
+    panel.status.classList.toggle('is-hidden', text === '');
   }
 
   function hide() {
@@ -169,13 +219,80 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
     for (const panel of panels) if (panel.renderer) panel.renderer.setHighlight(null);
   }
 
-  return { show, hide };
+  return { show, frame, hide };
 }
 
 
 /**********************************************
  *   Pure helpers (no DOM, tested in Node)    *
  **********************************************/
+
+// What a panel says about a run that is held back because the runs already
+// going leave it no memory (fitsAlongside in src/limits.js).
+export const HELD_TEXT = 'Waiting for memory: starts when another run has finished.';
+
+// panelState(run)
+// What it is for: what one panel of the Compare tab shows for the state its
+//   tab's run is in: a picture or the box that stands in for one, the words,
+//   and the button. One function, so that every state is listed in one place
+//   and can be checked without a browser.
+// Input:  { label, unavailable, error, held, connected, phase, statusText,
+//           progress, hasPicture }
+//           label       = the algorithm's name ("t-SNE")
+//           unavailable = why this dataset cannot run it (a sentence), or null
+//           error       = the message of the error that stopped it, or null
+//           held        = is it waiting for memory to start?
+//           connected   = has it been started on this dataset at all?
+//           phase       = the worker's last phase ('done', 'paused', ...)
+//           statusText  = that phase in words ("Optimizing...")
+//           progress    = how far it is ("420 / 1000"), or ''
+//           hasPicture  = does the run have a frame to draw?
+// Output: { kind, picture, message, action, status }
+//           kind    = 'unavailable' | 'failed' | 'notRun' | 'waiting' |
+//                     'finished' | 'paused' | 'running'
+//           picture = show the latest frame (false: the stand-in box)
+//           message = the box's text; action = its button's text, or ''
+//           status  = the label in the picture's corner, or ''. It is kept
+//                     short, because it lies over the picture: while the
+//                     run is counting up, only the count ("420 / 1000");
+//                     otherwise the phase in words ("Scoring the result...").
+// Cost:   O(1).
+export function panelState({ label, unavailable, error, held, connected, phase, statusText, progress, hasPicture }) {
+  const box = (kind, message, action = '') => ({ kind, picture: false, message, action, status: '' });
+  if (unavailable) return box('unavailable', unavailable);
+  if (error) return box('failed', `Stopped by an error: ${error}`, `Open ${label}`);   // its tab has the whole message, and Restart
+  if (held) return { kind: 'waiting', picture: hasPicture, message: HELD_TEXT, action: '', status: 'Waiting for memory' };
+  if (!connected) return box('notRun', 'Not run yet.', `Run ${label}`);
+  if (phase === 'done') return { kind: 'finished', picture: hasPicture, message: '', action: '', status: '' };
+
+  const count = progress.replace(/ /g, '\u00a0');             // no-break spaces: "420 / 1000" is never split over two lines
+  const parts = /^(\d+) \/ (\d+)$/.exec(progress);
+  const counting = parts !== null && Number(parts[1]) < Number(parts[2]);   // at "1000 / 1000" the run is doing something else
+  if (phase === 'paused') {
+    return { kind: 'paused', picture: hasPicture, message: statusText, action: '', status: progress ? `${statusText} ${count}` : statusText };
+  }
+  return { kind: 'running', picture: hasPicture, message: statusText, action: '', status: counting ? count : statusText };
+}
+
+// runSummary(kinds)
+// What it is for: one sentence over the panels that says where the runs
+//   stand, for a reader who cannot watch four pictures at once.
+// Input:  the `kind` of every panel (panelState), in any order.
+// Output: "2 running, 1 finished, 1 not run yet." Kinds nobody is in are
+//         left out; '' for no panels.
+// Cost:   O(panels).
+const SUMMARY_WORDS = [
+  ['running', 'running'], ['paused', 'paused'], ['waiting', 'waiting for memory'], ['finished', 'finished'],
+  ['failed', 'stopped by an error'], ['notRun', 'not run yet'], ['unavailable', 'not possible with this data'],
+];
+export function runSummary(kinds) {
+  const parts = [];
+  for (const [kind, words] of SUMMARY_WORDS) {
+    const count = kinds.filter((each) => each === kind).length;
+    if (count > 0) parts.push(`${count} ${words}`);
+  }
+  return parts.length > 0 ? `${parts.join(', ')}.` : '';
+}
 
 // formatRuntime(ms)
 // What it is for: a run's duration as a person would say it.
@@ -224,9 +341,12 @@ export function preservationColors(values, stops) {
   return rgb;
 }
 
-// The preservation scale, from the CSS custom property --preservation-ramp:
-// a comma-separated list of #rrggbb colors, lowest value first.
-function readRamp(node) {
+// readRamp(node)
+// What it is for: the preservation scale, from the CSS custom property
+//   --preservation-ramp as `node` sees it: a comma-separated list of #rrggbb
+//   colors, lowest value first. (main.js reads it too, for the one plot.)
+// Output: the stops as [r, g, b] lists, each 0..1. Throws if there are fewer than two.
+export function readRamp(node) {
   const text = getComputedStyle(node).getPropertyValue('--preservation-ramp');
   const stops = text.split(',').map((part) => part.trim()).filter(Boolean).map(parseHexColor);
   if (stops.length < 2) throw new Error('style.css: --preservation-ramp must list at least two colors.');

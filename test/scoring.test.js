@@ -46,6 +46,37 @@ test('knnPreservation: a five-point example worked by hand', () => {
   assert.deepEqual(Array.from(values), KEPT);
 });
 
+test('knnPreservation: the four-point example written for perCellPreservation, at k = 1, 2 and 3', () => {
+  // The example of the "Color by neighbor preservation" pull request (#7),
+  // whose function perCellPreservation is this one under an earlier name.
+  // Four points on a number line, once in the data and once in the picture:
+  //
+  //   point          A  B  C  D
+  //   in the data    0  1  4  9
+  //   in the picture 0  2  9  5      (C moved out to the end, D came into the middle)
+  //
+  // Each point's other three points, nearest first:
+  //          in the data     in the picture
+  //   A      B, C, D         B, D, C
+  //   B      A, C, D         A, D, C
+  //   C      B, A, D         D, B, A
+  //   D      C, B, A         B, C, A
+  const [A, B, C, D] = [0, 1, 2, 3];
+  const inData = [[B, C, D], [A, C, D], [B, A, D], [C, B, A]];
+  const inPicture = [[B, D, C], [A, D, C], [D, B, A], [B, C, A]];
+  const firstK = (nearest, k) => lists(nearest.map((list) => list.slice(0, k)));
+  for (const k of [1, 2, 3]) {
+    assert.deepEqual(nearestNeighbors(squaredDistances([[0], [1], [4], [9]]), k), firstK(inData, k));
+    assert.deepEqual(nearestNeighbors(squaredDistances([[0], [2], [9], [5]]), k), firstK(inPicture, k));
+  }
+  // k = 1: A and B kept their nearest neighbor; C and D did not.
+  assert.deepEqual(knnPreservation(firstK(inData, 1), firstK(inPicture, 1)), Float64Array.of(1, 1, 0, 0));
+  // k = 2: A, B and C kept one of two; D kept both, in the other order.
+  assert.deepEqual(knnPreservation(firstK(inData, 2), firstK(inPicture, 2)), Float64Array.of(0.5, 0.5, 0.5, 1));
+  // k = 3: with four points every other point is a neighbor, so all are kept.
+  assert.deepEqual(knnPreservation(firstK(inData, 3), firstK(inPicture, 3)), Float64Array.of(1, 1, 1, 1));
+});
+
 test('knnPreservation: 1 when nothing moved, 0 when no neighbor survived, and order inside a list does not matter', () => {
   const knn = nearestNeighbors(squaredDistances(randomMatrix(30, 4, 1)), 5);
   assert.deepEqual(Array.from(knnPreservation(knn, knn)), new Array(30).fill(1));

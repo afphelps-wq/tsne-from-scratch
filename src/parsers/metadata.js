@@ -98,12 +98,27 @@ export async function joinMetadata(barcodes, file) {
   // Which line of the table belongs to each cell (-1: none).
   const lineOf = new Int32Array(nCells).fill(-1);
   let unusedLines = 0;
+  // Exact matches first, then (if the suffix has to be ignored) the others:
+  // a cell whose own barcode has a line keeps that line, even if a line for
+  // the same sequence with another suffix comes earlier.
+  const used = new Uint8Array(rows.length);
   rows.forEach((row, r) => {
     const text = row[best.column];
-    const cell = best.useLoose ? cellOfLoose(text) : (exact.has(text) ? exact.get(text) : -1);
-    if (cell < 0) { unusedLines += 1; return; }
-    if (lineOf[cell] < 0) lineOf[cell] = r;           // a repeated barcode: the first line is used
+    const cell = exact.has(text) ? exact.get(text) : -1;
+    if (cell >= 0 && lineOf[cell] < 0) { lineOf[cell] = r; used[r] = 1; }   // a repeated barcode: the first line is used
   });
+  if (best.useLoose) {
+    rows.forEach((row, r) => {
+      if (used[r]) return;
+      const cell = cellOfLoose(row[best.column]);
+      if (cell >= 0 && lineOf[cell] < 0) { lineOf[cell] = r; used[r] = 1; }
+    });
+  }
+  for (let r = 0; r < rows.length; r++) {
+    if (used[r]) continue;
+    const text = rows[r][best.column];
+    if (!exact.has(text) && cellOfLoose(text) < 0) unusedLines += 1;   // a line for no cell at all
+  }
   let matched = 0;
   for (let cell = 0; cell < nCells; cell++) if (lineOf[cell] >= 0) matched += 1;
 

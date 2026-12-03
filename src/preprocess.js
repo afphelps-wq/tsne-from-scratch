@@ -374,7 +374,8 @@ export function qcFilter(counts, { minGenesPerCell = 200, minCellsPerGene = 3 } 
 //   2,000 genes up the value is scanpy's 200.
 // Output: min(200, floor(nGenes / 10)).
 export function defaultMinGenes(nGenes) {
-  return Math.min(200, Math.floor(nGenes / 10));
+  // At least 1: a cell with no counts at all has no library size to normalize by.
+  return Math.max(1, Math.min(200, Math.floor(nGenes / 10)));
 }
 
 

@@ -3,8 +3,9 @@
 //
 //   npm run e2e
 //
-// Each test starts on the Compare tab, where nothing computes, so that the
-// built-in data's t-SNE run does not compete with what the test is about.
+// Each test starts on the Compare tab, where nothing computes until a button
+// there is pressed, so that the built-in data's t-SNE run does not compete
+// with what the test is about.
 //
 // Six functions of this project were first marked (YOU WRITE) for its
 // author, and the page runs without them through documented fallbacks. All
@@ -85,6 +86,11 @@ async function runTab(page, name) {
 
 // The value of one readout of the status panel ("Trustworthiness" -> "0.898 (k = 10)").
 const readout = (page, label) => page.locator('.readout', { has: page.locator('dt', { hasText: new RegExp(`^${label}$`) }) }).locator('dd');
+
+// One panel of the Compare tab, by its algorithm. (Not by its heading's name:
+// the pad number and the score that style.css prints around the title are
+// part of that name.)
+const comparePanel = (page, name) => page.locator(`.compare-panel[aria-labelledby="compare-title-${name.toLowerCase()}"]`);
 
 // The page must never scroll sideways.
 async function expectNoSidewaysScroll(page) {
@@ -261,8 +267,12 @@ test('7. "Back to PBMC3k" restores the built-in data: t-SNE ends at trustworthin
 
   expect(await runTab(page, 't-SNE')).toBe('Done');
   await expect(readout(page, 'Trustworthiness')).toHaveText('0.898 (k = 10)');
+  // 0.207 in Safari's engine: its Math.exp and Math.log round differently in the last bits.
+  await expect(readout(page, 'Neighbors kept')).toHaveText(/^0\.20[78] \(k = 10\)$/);
   await expect(page.locator('.legend-title')).toHaveText('Cell types');
   await expect(page.locator('.color-by')).toBeHidden();
+  // The built-in data has no label column to choose, but it can be colored by neighbor preservation.
+  await expect(page.locator('.legend-panel').getByRole('checkbox', { name: 'Color by neighbor preservation' })).not.toBeChecked();
 });
 
 test('8. at 375 px the whole upload flow works, with no sideways scrolling', async ({ page }) => {
@@ -273,8 +283,9 @@ test('8. at 375 px the whole upload flow works, with no sideways scrolling', asy
   // Every step is on screen, one under the other.
   for (const title of ['01 Files', '02 Preview', '03 Labels', '04 Size']) await expect(dialog(page).getByRole('heading', { name: title })).toBeVisible();
   await dialog(page).getByRole('radio', { name: 'No labels: cluster with k-means' }).check();
+  // Typed and left with Tab, as a person does: that is what fires 'change'.
   await dialog(page).getByLabel('Number of groups (k)').fill('5');
-  await dialog(page).getByLabel('Number of groups (k)').dispatchEvent('change');
+  await dialog(page).getByLabel('Number of groups (k)').press('Tab');
   await expectNoSidewaysScroll(page);
   await load(page);
   await expectNoSidewaysScroll(page);
@@ -348,3 +359,206 @@ test('11. How it works and Results: four steps, three numbers, and a link that o
   await page.setViewportSize({ width: 375, height: 812 });
   await expectNoSidewaysScroll(page);
 });
+
+test('12. "Color by neighbor preservation" on a tab: the readout, the scale in the legend, and one answer shared with the Compare tab', async ({ page }) => {
+  await chooseFiles(page, COUNTS_CSV);
+  await load(page);
+  expect(await runTab(page, 't-SNE')).toBe('Done');
+
+  // Every tab's second score: the mean share of its neighbors a cell kept.
+  const kept = await readout(page, 'Neighbors kept').textContent();
+  expect(kept).toMatch(/^[01]\.\d{3} \(k = 10\)$/);
+  const mean = kept.split(' ')[0];
+
+  const legend = page.locator('.legend-panel');
+  const box = legend.getByRole('checkbox', { name: 'Color by neighbor preservation' });
+  const canvas = page.locator('.plot-canvas');
+  await expect(box).not.toBeChecked();
+  await expect(legend.locator('.legend-title')).toHaveText('cell_type');
+  await expect(legend.locator('.legend-list')).toBeVisible();
+  await expect(legend.locator('.preservation-legend')).toBeHidden();
+  const picture = await canvas.screenshot();
+  const height = (await legend.boundingBox()).height;
+
+  // Ticked: other colors, the scale in place of the list, and nothing runs again.
+  await box.check();
+  await expect(legend.locator('.legend-title')).toHaveText(`Neighbors kept (mean ${mean})`);
+  await expect(legend.locator('.preservation-legend')).toBeVisible();
+  await expect(legend.locator('.preservation-legend')).toHaveText(/^0 of 10 kept\s*all 10 kept$/);
+  await expect(legend.locator('.legend-list')).toBeHidden();
+  await expect(canvas).toHaveAttribute('aria-label', 'Animated t-SNE plot of the cells, colored by neighbor preservation');
+  expect(Buffer.compare(await canvas.screenshot(), picture), 'the picture is drawn in other colors').not.toBe(0);
+  expect((await legend.boundingBox()).height, 'the legend panel keeps its height, so the page does not move').toBe(height);
+  await expect(page.locator('.status-text')).toHaveText('Done');
+  await expect(readout(page, 'Iteration')).toHaveText('1000 / 1000');
+
+  // A new run has no scores until it ends: the labels come back meanwhile,
+  // with a line that says why, and the scale returns by itself. (The run is
+  // short, so what the line said is recorded as it happens.)
+  await page.evaluate(() => {
+    window.waitingLines = [];
+    const line = document.querySelector('.legend-wait');
+    const record = () => { if (!line.classList.contains('is-swapped-out')) window.waitingLines.push(`${document.querySelector('.legend-title').textContent} | ${line.textContent}`); };
+    new MutationObserver(record).observe(line, { attributes: true, childList: true, characterData: true, subtree: true });
+  });
+  await page.getByRole('button', { name: 'Restart' }).click();
+  await expect(readout(page, 'Neighbors kept')).toHaveText('–');
+  await expect(page.locator('.status-text')).toHaveText('Done', { timeout: RUN_TIMEOUT });
+  expect(await page.evaluate(() => window.waitingLines[0])).toBe("cell_type | The colors change when this tab's run has finished and been scored.");
+  await expect(box).toBeChecked();
+  await expect(legend.locator('.legend-title')).toHaveText(`Neighbors kept (mean ${mean})`);   // the same seed: the same picture
+  await expect(legend.locator('.legend-wait')).toBeHidden();
+
+  // The Compare tab's checkbox is the same setting, both ways.
+  await page.getByRole('tab', { name: 'Compare' }).click();
+  const compareBox = page.locator('.compare-view').getByRole('checkbox', { name: 'Color by neighbor preservation' });
+  await expect(compareBox).toBeChecked();
+  await expect(page.locator('.ramp-legend')).toBeVisible();
+  await compareBox.uncheck();
+  await page.getByRole('tab', { name: 't-SNE', exact: true }).click();
+  await expect(box).not.toBeChecked();
+  await expect(legend.locator('.legend-title')).toHaveText('cell_type');
+  await expect(legend.locator('.legend-list')).toBeVisible();
+  await expect(canvas).toHaveAttribute('aria-label', 'Animated t-SNE plot of the cells, colored by cell_type');
+  expect((await legend.boundingBox()).height).toBe(height);
+
+  await expectNoSidewaysScroll(page);
+});
+
+test('13. the Compare tab runs the algorithms side by side: each picture is shown while its run is going', async ({ page }) => {
+  await chooseFiles(page, TEN_X);
+  await load(page);
+  const view = page.locator('.compare-view');
+  const summary = view.locator('.compare-summary');
+  const runAll = view.getByRole('button', { name: 'Run all' });
+  const panel = (name) => comparePanel(page, name);
+  const scores = (name) => view.locator('.metrics-row', { has: page.getByRole('rowheader', { name, exact: true }) }).locator('td');
+  const NAMES = ['t-SNE', 'UMAP', 'scvis', 'ZIFA'];
+
+  // Loaded while the Compare tab is shown: nothing has run, and nothing runs by itself.
+  await expect(view).toBeVisible();
+  await expect(summary).toHaveText('4 not run yet.');
+  await expect(view.locator('.compare-canvas:visible')).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(summary).toHaveText('4 not run yet.');
+
+  // A panel's own button runs that algorithm here, without opening its tab.
+  await panel('ZIFA').getByRole('button', { name: 'Run ZIFA' }).click();
+  await expect(summary).toHaveText('1 finished, 3 not run yet.', { timeout: RUN_TIMEOUT });
+  await expect(page).toHaveURL(/#compare$/);
+  await expect(panel('ZIFA').locator('.compare-canvas')).toBeVisible();
+  await expect(scores('ZIFA').nth(0)).toHaveText(/^[01]\.\d{3}$/);
+
+  // "Run all" starts the other three at once.
+  await expect(runAll).toBeEnabled();
+  await runAll.click();
+  await expect(runAll).toBeDisabled();
+
+  // scvis takes seconds on this data, the others well under one. While it
+  // trains, its panel shows its picture so far and how far it is, the picture
+  // changes, and it has no scores yet.
+  const scvis = panel('scvis');
+  const counter = scvis.locator('.compare-status');
+  await expect(counter).toHaveText(/^\d+ \/ 150$/, { timeout: RUN_TIMEOUT });
+  await expect(scvis.locator('.compare-canvas')).toBeVisible();
+  await expect(scores('scvis').nth(0)).toHaveText('–');
+  const early = await scvis.locator('.compare-canvas').screenshot();
+  await expect.poll(async () => Buffer.compare(await scvis.locator('.compare-canvas').screenshot(), early), { message: 'the scvis picture moves while its run is going' }).not.toBe(0);
+
+  // Meanwhile the quick ones have finished, each with its scores in the table.
+  await expect(summary).toHaveText('1 running, 3 finished.', { timeout: RUN_TIMEOUT });
+  for (const name of ['t-SNE', 'UMAP', 'ZIFA']) {
+    await expect(scores(name).nth(0)).toHaveText(/^[01]\.\d{3}$/);
+    await expect(panel(name).locator('.compare-status')).toBeHidden();
+  }
+
+  // Opening an algorithm's tab makes the other runs wait (about 7 scvis
+  // epochs pass in a second on a laptop; fewer than that in three seconds
+  // means it waited); back on the Compare tab they go on.
+  const epoch = async () => Number((await counter.textContent()).split(' ')[0]);
+  const before = await epoch();
+  await page.getByRole('tab', { name: 'UMAP', exact: true }).click();
+  await expect(page.locator('.status-text')).toHaveText('Done');          // UMAP's own run, finished on the Compare tab
+  await expect(readout(page, 'Epoch')).toHaveText('500 / 500');
+  await page.waitForTimeout(3000);
+  await page.getByRole('tab', { name: 'Compare' }).click();
+  expect(await epoch() - before, 'scvis waited while another tab was on screen').toBeLessThanOrEqual(5);
+  await expect.poll(epoch, { message: 'scvis goes on when the Compare tab is back' }).toBeGreaterThan(before + 5);
+
+  // To the end: four pictures, four rows of scores, nothing left to start.
+  await expect(summary).toHaveText('4 finished.', { timeout: RUN_TIMEOUT });
+  for (const name of NAMES) {
+    await expect(panel(name).locator('.compare-canvas')).toBeVisible();
+    await expect(panel(name).locator('.compare-status')).toBeHidden();
+    await expect(scores(name).nth(0)).toHaveText(/^[01]\.\d{3}$/);
+    await expect(scores(name).nth(1)).toHaveText(/^[01]\.\d{3}$/);
+    await expect(scores(name).nth(2)).toHaveText(/^(\d+\.\d s|\d+ min \d+ s)$/);
+  }
+  await expect(runAll).toBeDisabled();
+
+  // A run that finished here is what its own tab shows: nothing starts again.
+  const trust = await scores('t-SNE').nth(0).textContent();
+  await page.getByRole('tab', { name: 't-SNE', exact: true }).click();
+  await expect(page.locator('.status-text')).toHaveText('Done');
+  await expect(readout(page, 'Iteration')).toHaveText('1000 / 1000');
+  await expect(readout(page, 'Trustworthiness')).toHaveText(`${trust} (k = 10)`);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.status-text')).toHaveText('Done');
+  await expectNoSidewaysScroll(page);
+});
+
+test('14. on a device with little memory the Compare tab runs two at a time, and the rest wait their turn', async ({ page }) => {
+  // Chrome reports the device's memory in GB. 4 or less halves what the page
+  // allows itself to 300 MB, and a run on PBMC3k needs 111 MB: two fit at once.
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => 4 }));
+  await page.reload();
+  await expect(page.locator('.dataset-name')).toHaveText('Dataset: PBMC3k (2,638 cells, built-in)');
+  const summary = page.locator('.compare-summary');
+  const waiting = 'Waiting for memory: starts when another run has finished.';
+  const boxText = (name) => comparePanel(page, name).locator('.compare-empty-text');
+
+  await expect(page.getByRole('button', { name: 'Run all' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Run all' }).click();
+  await expect(summary).toHaveText('2 running, 2 waiting for memory.');
+  await expect(boxText('scvis')).toHaveText(waiting);
+  await expect(boxText('ZIFA')).toHaveText(waiting);
+
+  // UMAP ends first, after a few seconds: the next in line starts, the last still waits.
+  await expect(summary).toHaveText('2 running, 1 waiting for memory, 1 finished.', { timeout: RUN_TIMEOUT });
+  await expect(comparePanel(page, 'UMAP').locator('.compare-canvas')).toBeVisible();
+  await expect(boxText('scvis')).not.toHaveText(waiting);
+  await expect(boxText('ZIFA')).toHaveText(waiting);
+
+  // Opening the tab of a run that is waiting starts it there, by itself as on any tab.
+  await page.getByRole('tab', { name: 'ZIFA', exact: true }).click();
+  await expect(page.locator('.status-text')).toHaveText('Done', { timeout: RUN_TIMEOUT });
+  await expect(readout(page, 'Trustworthiness')).toHaveText(/^0\.\d{3} \(k = 10\)$/);
+});
+
+test('15. if TensorFlow.js cannot be downloaded the scvis tab says so, and Restart recovers once it can', async ({ page }) => {
+  await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());     // over the test's own answer from disk
+  await page.getByRole('tab', { name: 'scvis', exact: true }).click();
+  await expect(page.locator('.status-text')).toHaveText('Stopped by an error', { timeout: RUN_TIMEOUT });
+  await expect(page.locator('.error-banner')).toContainText('Could not load TensorFlow.js');
+  await expect(page.locator('.error-banner')).toContainText('The other tabs do not use it.');
+  await page.unroute('https://cdn.jsdelivr.net/**');
+  await page.getByRole('button', { name: 'Restart' }).click();
+  await expect(readout(page, 'Epoch')).toHaveText(/^\d+ \/ 150$/, { timeout: RUN_TIMEOUT });
+  await expect(page.locator('.error-banner')).toBeHidden();
+  // The browser reported the blocked download as a failed request.
+  consoleErrors = consoleErrors.filter((text) => !/tensorflow|cdn\.jsdelivr|Failed to fetch dynamically imported module/i.test(text));
+});
+
+test('16. if the built-in data cannot be downloaded every tab says so, and the visitor\'s own data still works', async ({ page }) => {
+  await page.route('**/data/pca50.bin', (route) => route.fulfill({ status: 404, body: 'not found' }));
+  await page.reload();
+  await expect(comparePanel(page, 't-SNE').locator('.compare-empty-text')).toHaveText('Stopped by an error: Could not load data/pca50.bin (HTTP 404).');
+  await chooseFiles(page, NUMERIC_CSV);
+  await load(page);
+  // The errors were about data that is no longer there: the tabs start over.
+  await expect(page.locator('.compare-summary')).toHaveText('3 not run yet, 1 not possible with this data.');
+  await expect(page.getByRole('button', { name: 'Run all' })).toBeEnabled();
+  expect(await runTab(page, 't-SNE')).toBe('Done');
+  consoleErrors = consoleErrors.filter((text) => !/404|pca50/.test(text));
+});
+
