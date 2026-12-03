@@ -927,6 +927,8 @@ function showColoring(tab) {
   dom.plotColorHint.classList.toggle('is-swapped-out', note !== '');
   dom.legendWait.classList.toggle('is-swapped-out', note === '');
   dom.canvas.setAttribute('aria-label', plotLabel(tab));
+  // The 3D grid's axis titles name the algorithm ("t-SNE 1" ...); renderer.js has no grid.
+  if (typeof renderer?.setAxisTitles === 'function') renderer.setAxisTitles([1, 2, 3].map((k) => `${tab.config.label} ${k}`));
 }
 
 // Color the cells by another label column of the current dataset (-1: by

@@ -13,6 +13,8 @@
   --axis-x-color: #d1453b;
   --axis-y-color: #3a9a46;
   --axis-z-color: #2f6fd0;
+  --plot-grid-color: #c4c7cc;   /* the 3D plot's dotted gridlines on the box's far walls (src/renderer3d.js) */
+  --plot-box-color: #9a9da4;    /* the solid outline of those walls */
 
   /* Colors: surfaces, from the outside in */
   --color-page: #e4e5e8;        /* outside the shell */
