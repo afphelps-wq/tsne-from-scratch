@@ -55,6 +55,7 @@ import {
 } from './dataset.js';
 import { datasetShape, sliderLimit, limitSettings, scoringK, memoryBudget, memoryProblem } from './limits.js';
 import { createCompare } from './compare.js';
+import { createPetBridge, petWanted, summarize } from './petBridge.js';
 
 /**********************************************
  *                 Settings                   *
@@ -160,6 +161,7 @@ const dom = {
  **********************************************/
 
 let renderer = null;
+let pet = null;               // the link to Ellie, the elephant pet (src/petBridge.js); quiet when the pet is not running
 let currentDataset = null;    // the Dataset (src/dataset.js) every tab works on; null until PBMC3k has loaded
 let cellColors = null;        // Float32Array(3N): r, g, b of every cell, from the dataset's active label column
 let active = null;            // the algorithm tab on screen, or null while the Compare tab is
@@ -210,6 +212,7 @@ function newTab(config) {
     elapsedMs: 0,             // time the current run has spent computing so far, pauses not counted
     lastMetrics: null,        // the current run's 'metrics' message, once it has arrived
     lastPreservation: null,   // the current run's 'preservation' message
+    lastFrame: null,          // the current run's latest 'frame' message, for Ellie (pet/)
     result: null,             // the latest FINISHED run: see captureResult
   };
 }
@@ -226,6 +229,9 @@ async function init() {
 
   buildDatasetBar();
   buildTabBar();
+  let storage = null;
+  try { storage = window.localStorage; } catch { /* blocked */ }
+  pet = createPetBridge(petSnapshot, petWanted(window.location, storage) ? {} : { enabled: false });
   compare = createCompare({
     view: dom.compareView,
     grid: dom.compareGrid,
@@ -385,6 +391,7 @@ function activate(tab) {
   }
   applyLimits(tab);                                  // sliders stop where this dataset's size says they must
   show(tab);
+  pet?.notify('tab');
   if (!tab.connected) connect(tab);                  // its first time with this dataset
   else comeBack(tab);
 }
@@ -426,6 +433,7 @@ function showCompare() {
   dom.layout.classList.add('is-hidden');
   showTooltip(null);
   refreshCompare();
+  pet?.notify('tab');
 }
 
 // Hand the Compare view what every tab has to show right now.
@@ -449,6 +457,27 @@ function refreshCompare() {
       }
       return { result: tab.result, message, action };
     }),
+  });
+}
+
+// What Ellie (the elephant pet) is told (src/petBridge.js): the dataset, the algorithm tab
+// on screen with its latest numbers, and every other tab's finished run.
+function petSnapshot() {
+  return summarize({
+    dataset: currentDataset,
+    tab: active && {
+      id: active.config.id,
+      label: active.config.label,
+      runId: active.runId,
+      phase: active.phase,
+      options: active.options,
+      frame: active.lastFrame,
+      metrics: active.lastMetrics,
+      preservation: active.lastPreservation,
+      positions: active.positions,
+      runtimeMs: active.elapsedMs + (active.clockStart === null ? 0 : performance.now() - active.clockStart),
+    },
+    compare: [...tabs.values()].filter((tab) => tab !== active).map((tab) => ({ id: tab.config.id, label: tab.config.label, result: tab.result })),
   });
 }
 
@@ -517,6 +546,7 @@ function setDataset(ds) {
   showDataset();
   showAvailability();
   showLabels();
+  pet?.notify('dataset');
 
   if (comparing) return;                             // showLabels() has redrawn the Compare tab, now empty
   if (active && active.unavailable) {
@@ -564,6 +594,7 @@ function resetTab(tab) {
   tab.elapsedMs = 0;
   tab.lastMetrics = null;
   tab.lastPreservation = null;
+  tab.lastFrame = null;
   tab.result = null;                                 // the Compare tab has nothing of this tab's to show
 }
 
@@ -607,6 +638,7 @@ function setActiveLabel(index) {
   dom.colorBySelect.value = String(index);
   showLabels();
   if (active) dom.canvas.setAttribute('aria-label', plotLabel(active));
+  pet?.notify('label');
 }
 
 // One button per entry of DATASET_ACTIONS. Which of them are visible is
@@ -704,6 +736,7 @@ function start(tab) {
   tab.clockStart = performance.now();
   tab.lastMetrics = null;
   tab.lastPreservation = null;
+  tab.lastFrame = null;
   tab.note = null;                    // notes are about one run
   tab.error = null;
   showStatus(tab);
@@ -745,7 +778,9 @@ function onWorkerMessage(tab, message) {
       break;
     case 'frame':
       tab.positions = message.positions;
+      tab.lastFrame = message;
       setReadouts(tab, 'frame', message);
+      if (tab === active) pet?.notify('frame');
       addChartPoint(tab, message);
       if (tab === active) {
         renderer.setPositions(message.positions);
@@ -765,10 +800,12 @@ function onWorkerMessage(tab, message) {
     case 'metrics':
       tab.lastMetrics = message;
       setReadouts(tab, 'metrics', message);
+      if (tab === active) pet?.notify('metrics');
       break;
     case 'preservation':
       // Per-cell neighbor preservation (src/metrics.js): kept for the Compare tab.
       tab.lastPreservation = { values: message.values, mean: message.mean, k: message.k };
+      if (tab === active) pet?.notify('metrics');
       break;
     case 'error':
       fail(tab, new Error(message.message));
@@ -1069,6 +1106,7 @@ function show(tab) {
 }
 
 function setPhase(tab, next) {
+  const changed = tab.phase !== next;
   tab.phase = next;
   tab.statusText = tab.config.phases[next] || SHARED_PHASES[next] || next;
   // The runtime clock runs while the worker computes and stops while it is
@@ -1078,6 +1116,7 @@ function setPhase(tab, next) {
   else if (tab.clockStart === null) tab.clockStart = performance.now();   // computing again after a pause
   if (next === 'done') captureResult(tab);
   if (tab === active) showStatus(tab);
+  if (tab === active && changed) pet?.notify(next === 'done' ? 'done' : 'phase');   // workers repeat their phase; the pet hears changes only
 }
 
 function stopClock(tab) {

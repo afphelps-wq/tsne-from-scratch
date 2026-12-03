@@ -1,0 +1,35 @@
+// The bridge for real: a WebSocket server on 127.0.0.1, a client with an
+// allowed origin and one without. Needs the pet's npm packages (ws), so it
+// is skipped where they are not installed (the repository root's CI).
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+let ws = null;
+try { ws = await import('ws'); } catch { /* not installed here */ }
+
+test('the bridge accepts the visualizer and refuses other pages', { skip: !ws && 'pet dependencies not installed (cd pet && npm install)' }, async () => {
+  const { startBridge } = await import('../lib/bridge.js');
+  const port = 47000 + Math.floor(Math.random() * 900);
+  const received = [];
+  const quiet = { warn() {} };
+  const bridge = startBridge({ port, allowedOrigins: ['https://afphelps-wq.github.io'], onStats: (s, r) => received.push([s, r]), log: quiet });
+  try {
+    await new Promise((r) => setTimeout(r, 50));
+
+    const good = new ws.WebSocket(`ws://127.0.0.1:${port}`, { origin: 'https://afphelps-wq.github.io' });
+    const hello = await new Promise((resolve, reject) => { good.on('message', (m) => resolve(JSON.parse(m.toString()))); good.on('error', reject); });
+    assert.equal(hello.type, 'hello');
+    good.send(JSON.stringify({ type: 'stats', reason: 'done', snapshot: { dataset: { name: 'x' } } }));
+    good.send('not json');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(received, [[{ dataset: { name: 'x' } }, 'done']]);
+    good.close();
+
+    const bad = new ws.WebSocket(`ws://127.0.0.1:${port}`, { origin: 'https://evil.example' });
+    const outcome = await new Promise((resolve) => { bad.on('open', () => resolve('open')); bad.on('error', () => resolve('refused')); });
+    assert.equal(outcome, 'refused');
+  } finally {
+    bridge.close();
+  }
+});
