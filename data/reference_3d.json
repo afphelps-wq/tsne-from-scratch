@@ -1,0 +1,17 @@
+{
+ "indices_from": "data/test_reference.json",
+ "k": 10,
+ "tsne": {
+  "settings": {
+   "n_components": 3,
+   "perplexity": 30,
+   "init": "pca",
+   "method": "exact",
+   "random_state": 0,
+   "learning_rate": "auto",
+   "sklearn": "1.9.1"
+  },
+  "kl": 1.199243998296334,
+  "trustworthiness": 0.8978990590248075
+ }
+}
