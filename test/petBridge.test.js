@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summarize, createPetBridge } from '../src/petBridge.js';
+import { summarize, createPetBridge, petWanted } from '../src/petBridge.js';
 
 const dataset = {
   name: 'tiny', source: 'upload', n: 4, d: 2,
@@ -91,4 +91,18 @@ test('createPetBridge is off in automated browsers', () => {
   const { made, Fake } = fakeSockets();
   createPetBridge(() => ({}), { WebSocketImpl: Fake, enabled: false });
   assert.equal(made.length, 0);
+});
+
+test('petWanted: only after ?ellie, remembered, ?ellie=off forgets, storage errors are fine', () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  assert.equal(petWanted({ search: '' }, storage), false);
+  assert.equal(petWanted({ search: '?ellie=on' }, storage), true);
+  assert.equal(petWanted({ search: '' }, storage), true);
+  assert.equal(petWanted({ search: '?ellie=off' }, storage), false);
+  assert.equal(petWanted({ search: '' }, storage), false);
+  assert.equal(petWanted({ search: '?ellie' }, null), true);
+  const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() {} };
+  assert.equal(petWanted({ search: '' }, broken), false);
+  assert.equal(petWanted({ search: '?ellie' }, broken), true);
 });

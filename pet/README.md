@@ -3,10 +3,11 @@
 Ellie is a small gray elephant who walks along the bottom of your Mac's screen
 and keeps the t-SNE visualizer company. She
 
-- **gives hints about the run on screen.** The visualizer connects to it on its
-  own when the page opens and sends summary numbers: the dataset, the tab and
+- **gives hints about the run on screen.** The visualizer connects to her on
+  its own when the page opens (in a browser she has opened it in once) and
+  sends summary numbers: the dataset, the tab and
   its settings, KL divergence, trustworthiness, neighbor preservation per label,
-  and each label's centroid and spread in the picture. When a run finishes, the
+  and each label's centroid and spread in the picture. When a run finishes,
   she says the one thing most worth noticing.
 - **talks.** Click her and type. She answers with your current run and Chrome
   tab in mind. Press Enter on an empty box, or click **hint**, for a hint.
@@ -50,9 +51,13 @@ Then:
 
 1. Click 🐘 in the menu bar, choose **Set API key…**, and paste your key
    (`sk-ant-…`). It is stored encrypted with your macOS Keychain.
-2. Open the visualizer. Chrome asks once whether the site may access other
-   apps and services on this device. Click **Allow**: that is the page talking
-   to the elephant on `127.0.0.1`.
+2. Open the visualizer from Ellie: 🐘 > **Open visualizer**. That opens it
+   with `?ellie`, which the browser remembers, so from then on the page
+   connects to her whenever you open it. Browsers that never met Ellie don't
+   try at all (no prompt, nothing in the console); `?ellie=off` forgets.
+   Chrome asks once whether the site may access other apps and services on
+   this device. Click **Allow**: that is the page talking to the elephant on
+   `127.0.0.1`.
 3. The first time the elephant looks at Chrome, macOS asks whether
    Ellie may control Google Chrome. Click **OK**.
 4. To let it read the tab itself (what you see, including pages you are signed

@@ -1,11 +1,15 @@
 // The link to Ellie, the elephant pet (pet/ in this repository), a desktop companion
 // that gives hints about what the page is showing.
 //
-// When the page opens it tries ws://127.0.0.1:47213. If the pet is running,
-// the page sends it a summary snapshot whenever something changes: the
-// dataset, the tab on screen, a run's phase, its scores. If the pet is not
-// running nothing happens: the page tries again now and then, quietly, and
-// works exactly as without it.
+// Only in a browser that has met Ellie: she opens the page with ?ellie, which
+// the page remembers (localStorage), so from then on every visit connects on
+// its own. Anyone else's browser never tries, so it sees no local-network
+// prompt and no failed connections in the console. ?ellie=off forgets it.
+//
+// Once on, the page tries ws://127.0.0.1:47213. If the pet is running, the
+// page sends it a summary snapshot whenever something changes: the dataset,
+// the tab on screen, a run's phase, its scores. If the pet is not running the
+// page tries again now and then and works exactly as without it.
 //
 // What is sent: names, counts and summary numbers (see summarize below).
 // Never the cells' data, positions or counts. Nothing leaves this computer:
@@ -132,6 +136,25 @@ function plainNumbers(object, skip = []) {
     else if (typeof value === 'string' && value.length < 80) out[key] = value;
   }
   return out;
+}
+
+export const PET_FLAG = 'ellie';
+
+// petWanted(location, storage) -> boolean
+// What it is for: whether this browser should look for the pet at all.
+// Input:  location = window.location (reads .search), storage = localStorage or null.
+//         ?ellie (or ?ellie=on) turns it on and remembers; ?ellie=off forgets.
+// Output: true when on. Never throws (storage can be blocked).
+export function petWanted(location, storage) {
+  let param = null;
+  try { param = new URLSearchParams(location && location.search || '').get(PET_FLAG); } catch { /* no URL */ }
+  try {
+    if (param === 'off') { storage && storage.removeItem(PET_FLAG); return false; }
+    if (param !== null) { storage && storage.setItem(PET_FLAG, '1'); return true; }
+    return Boolean(storage && storage.getItem(PET_FLAG) === '1');
+  } catch {
+    return param !== null && param !== 'off';
+  }
 }
 
 // createPetBridge(getSnapshot) -> { notify(reason) }

@@ -153,7 +153,7 @@ function refreshTray() {
     { type: 'separator' },
     { label: away ? 'Ellie: come back' : 'Ellie: go away', click: () => (away ? comeBack() : goAway()) },
     { label: 'Give me a hint', click: () => askNow() },
-    { label: 'Open visualizer', click: () => shell.openExternal(config.siteUrl) },
+    { label: 'Open visualizer', click: openSite },
     { label: paused ? 'Resume watching' : 'Pause watching', click: () => { paused = !paused; refreshTray(); say({ say: pick(paused ? VOICE.paused : VOICE.resumed), mood: 'curious' }); } },
     { type: 'separator' },
     { label: 'Set API key…', click: openKeyWindow },
@@ -198,7 +198,7 @@ ipcMain.on('pet:focus', (_event, on) => {
 // one the pet put there itself (a GEO page or the site).
 ipcMain.on('pet:action', (_event, action) => {
   if (!action || typeof action !== 'object') return;
-  if (action.kind === 'open-site') shell.openExternal(config.siteUrl);
+  if (action.kind === 'open-site') openSite();
   if (action.kind === 'open-url' && typeof action.url === 'string' && /^https:\/\/(www\.ncbi\.nlm\.nih\.gov\/geo\/|afphelps-wq\.github\.io\/)/.test(action.url)) shell.openExternal(action.url);
   if (action.kind === 'reveal' && typeof action.name === 'string' && !action.name.includes('/')) {
     shell.showItemInFolder(path.join(os.homedir(), config.downloadsFolder, action.name));
@@ -337,3 +337,11 @@ function onDownload(name, folder) {
 }
 
 process.on('unhandledRejection', (error) => console.warn('Unhandled:', error));
+
+// The visualizer, with ?ellie so that browser remembers to connect to her
+// from now on (src/petBridge.js petWanted). Other people's browsers never try.
+function openSite() {
+  const url = new URL(config.siteUrl);
+  url.searchParams.set('ellie', 'on');
+  shell.openExternal(url.toString());
+}

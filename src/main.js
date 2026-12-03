@@ -55,7 +55,7 @@ import {
 } from './dataset.js';
 import { datasetShape, sliderLimit, limitSettings, scoringK, memoryBudget, memoryProblem } from './limits.js';
 import { createCompare } from './compare.js';
-import { createPetBridge, summarize } from './petBridge.js';
+import { createPetBridge, petWanted, summarize } from './petBridge.js';
 
 /**********************************************
  *                 Settings                   *
@@ -229,7 +229,9 @@ async function init() {
 
   buildDatasetBar();
   buildTabBar();
-  pet = createPetBridge(petSnapshot);
+  let storage = null;
+  try { storage = window.localStorage; } catch { /* blocked */ }
+  pet = createPetBridge(petSnapshot, petWanted(window.location, storage) ? {} : { enabled: false });
   compare = createCompare({
     view: dom.compareView,
     grid: dom.compareGrid,
