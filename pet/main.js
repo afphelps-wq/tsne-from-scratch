@@ -30,6 +30,8 @@ import { createBudget } from './lib/budget.js';
 import { createClaude } from './lib/claude.js';
 import { createKeystore } from './lib/keystore.js';
 import { VOICE, KEY_WINDOW, pick, isGoAway } from './lib/voice.js';
+import { createLoginItem } from './lib/loginItem.js';
+import fs from 'node:fs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WINDOW_HEIGHT = 380;   // room for Ellie and a chat bubble above her
@@ -44,6 +46,7 @@ const chatHistory = [];     // the last few chat turns, for context
 let claude = null;
 let keystore;
 let budget;
+let loginItem = null;      // Start at login (lib/loginItem.js)
 
 // What the pet knows right now.
 const state = {
@@ -56,6 +59,15 @@ const state = {
   readingPage: false,
 };
 
+// One Ellie at a time. With Start at login on, a second copy (say, from
+// `npm start` while the login one is running) would put two elephants on the
+// screen; instead the second copy quits and the first one walks back in.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => { if (away) comeBack(); });
+}
+
 app.whenReady().then(() => {
   if (process.platform === 'darwin') app.dock.hide();     // a pet, not an app with a Dock icon
   const userData = app.getPath('userData');
@@ -65,6 +77,17 @@ app.whenReady().then(() => {
   keystore = createKeystore(path.join(userData, 'anthropic-key.bin'));
   budget = createBudget({ dailyCap: config.dailyCallCap, minGapMs: config.minGapMs });
   connectClaude();
+
+  // Start at login: on by default the first time Ellie runs; after that only
+  // the menu bar toggle changes it. refresh() keeps it pointing at this copy
+  // if the repository folder was moved.
+  loginItem = createLoginItem({ app, fs, homeDir: os.homedir(), execPath: process.execPath, platform: process.platform });
+  try {
+    loginItem.applyFirstRunDefault();
+    loginItem.refresh();
+  } catch (err) {
+    console.error('Start at login could not be set up:', err);
+  }
 
   createPetWindow();
   createTray(configFile);
@@ -156,11 +179,25 @@ function refreshTray() {
     { label: 'Open visualizer', click: openSite },
     { label: paused ? 'Resume watching' : 'Pause watching', click: () => { paused = !paused; refreshTray(); say({ say: pick(paused ? VOICE.paused : VOICE.resumed), mood: 'curious' }); } },
     { type: 'separator' },
+    { label: 'Start at login', type: 'checkbox', checked: loginItemOn(), click: (item) => toggleLoginItem(item.checked) },
     { label: 'Set API key…', click: openKeyWindow },
     { label: 'Open settings file', click: () => shell.openPath(tray.configFile) },
     { type: 'separator' },
     { label: 'Quit', role: 'quit' },
   ]));
+}
+
+function loginItemOn() {
+  try { return Boolean(loginItem && loginItem.isEnabled()); } catch { return false; }
+}
+
+function toggleLoginItem(on) {
+  try {
+    loginItem.setEnabled(on);
+  } catch (err) {
+    console.error('Start at login could not be changed:', err);
+  }
+  refreshTray();      // the checkmark shows what is really set, not what was clicked
 }
 
 

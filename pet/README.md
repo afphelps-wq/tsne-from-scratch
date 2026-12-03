@@ -67,6 +67,24 @@ Then:
    paywalled full text.
 5. macOS may ask once about access to the Downloads folder.
 
+## Start at login
+
+Ellie starts by herself when you log in. The first `npm start` turns this on
+once; after that only 🐘 > **Start at login** (a checkbox) changes it, so
+turning it off stays off. It takes effect at your next login, not right away.
+
+- Run from the repository (`npm start`): Ellie writes a LaunchAgent,
+  `~/Library/LaunchAgents/io.github.afphelps-wq.ellie.plist`, that runs this
+  folder's Electron with this folder. macOS lists it in System Settings >
+  General > Login Items under "Allow in the Background". If you move the repo,
+  the next `npm start` rewrites the path. Output goes to
+  `~/Library/Application Support/Ellie/ellie-login.log`.
+- Packaged as an app: it uses Electron's own login item instead
+  (`app.setLoginItemSettings`), listed under "Open at Login".
+
+To turn it off: untick the menu item, or delete the plist. Only one Ellie runs
+at a time; starting a second one just brings the first back.
+
 ## What it can see, and where things go
 
 | What | How | Where it goes |
