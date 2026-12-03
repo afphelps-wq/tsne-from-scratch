@@ -5,7 +5,7 @@
 //   const compare = createCompare({ view, grid, tableBody, colorToggle, cellLegend, rampLegend,
 //                                   algorithms, onRun, onHover });
 //   compare.show({ entries, cellColors });   // (re)draw everything from the page's state
-//   compare.frame(at, runId, positions, status);   // one panel's next frame, cheaply
+//   compare.frame(at, runId, positions, status, dims);   // one panel's next frame, cheaply
 //   compare.hide();
 //
 // While this tab is on screen the page lets every run go on at once (see
@@ -58,7 +58,7 @@ const BLANK = '–';      // a table cell with nothing to show yet
 //         onHover(index | null, clientX, clientY, detail)
 //                     called with the cell under the mouse in any panel;
 //                     detail is a line of text about it, or '' (for the tooltip)
-// Output: { show({ entries, cellColors }), frame(at, runId, positions, status), hide() }
+// Output: { show({ entries, cellColors }), frame(at, runId, positions, status, dims), hide() }
 //         entries = one per algorithm, in the same order, each the state of
 //         that tab's current run:
 //           { runId, positions, styles, status, trustworthiness, k,
@@ -66,7 +66,8 @@ const BLANK = '–';      // a table cell with nothing to show yet
 //           runId     = which run the picture belongs to. A picture of
 //                       another run than the one last shown is fitted to
 //                       the panel again; the same run keeps the user's zoom.
-//           positions = Float32Array(2N), the run's latest frame, or null
+//           dims      = coordinates per cell in positions (2 or 3)
+//           positions = Float32Array(dims * N), the run's latest frame, or null
 //                       when there is nothing to draw (not run yet, still
 //                       loading, failed, or the data cannot run it)
 //           styles    = Uint8Array(N) | null, as renderer.setStyles takes
@@ -81,7 +82,8 @@ const BLANK = '–';      // a table cell with nothing to show yet
 //         cellColors = Float32Array(3N): each cell's label color.
 //         frame() is for the frames of a run whose picture a panel already
 //         shows: it returns false, having done nothing, if the panel shows
-//         no picture or another run's, and the caller then calls show().
+//         no picture, another run's, or one with another number of
+//         dimensions, and the caller then calls show().
 // Cost:   show() re-uploads every panel's positions and colors: O(panels x N).
 //         frame() uploads one panel's positions: O(N).
 export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, rampLegend, algorithms, onRun, onHover }) {
@@ -189,20 +191,20 @@ export function createCompare({ view, grid, tableBody, colorToggle, cellLegend, 
       const colors = byPreservation && entry.preservation ? preservationColors(entry.preservation.values, ramp) : next.cellColors;
       renderer.setColors(colors);
       renderer.setStyles(entry.styles);
-      renderer.setPositions(entry.positions);
+      renderer.setPositions(entry.positions, entry.dims ?? 2);
       if (!before || before.runId !== entry.runId) renderer.setAutoFit(true);   // another run's picture: fit it; the same run keeps the user's zoom
       renderer.resize();                          // measures the canvas, fits if asked to, and draws
     });
   }
 
   // The next frame of the run whose picture panel `at` already shows.
-  function frame(at, runId, positions, status) {
+  function frame(at, runId, positions, status, dims = 2) {
     const panel = panels[at];
-    if (!state || !panel.shown || panel.shown.runId !== runId) return false;
+    if (!state || !panel.shown || panel.shown.runId !== runId || (panel.shown.dims ?? 2) !== dims) return false;
     panel.shown.positions = positions;            // so that a later show(state) draws this frame, not an older one
     panel.shown.status = status;
     showStatus(panel, status);
-    panel.renderer.setPositions(positions);
+    panel.renderer.setPositions(positions, dims);
     if (panel.renderer.getView().autoFit) panel.renderer.fitToData();   // follow the picture until the user takes over
     panel.renderer.draw();
     return true;

@@ -11,6 +11,21 @@ Row `i` is the same cell in every file: the order of `pbmc3k_processed().obs_nam
 
 Source: `scanpy.datasets.pbmc3k_processed()`, the public 10x Genomics PBMC3k dataset, already QC'd, normalized and reduced to 50 principal components. It contains no lab or patient data.
 
+## Frames: what a worker sends the page while it runs
+
+Not a file, but the one data format every tab shares. While a run goes, its worker posts
+
+```js
+{ type: 'frame', runId, iter, positions, dims, ...the algorithm's own numbers }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `dims` | Coordinates per cell: 2, or 3 for a 3D picture |
+| `positions` | `Float32Array(dims * N)`, interleaved `[x0, y0, (z0), x1, y1, (z1), ...]`, transferred (not copied) |
+
+Every worker posts `dims: 2` for now. The page stores `dims` with each tab's last frame; the 2D renderer (`src/renderer.js`) refuses anything else with an error rather than draw it wrong, and scoring (`src/metrics.js`) takes `dims` so that trustworthiness and neighbors kept are measured on all of a picture's coordinates.
+
 ## `pca50.bin`: the t-SNE input
 
 | Property | Value |

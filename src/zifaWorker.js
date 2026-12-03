@@ -23,9 +23,13 @@
 //         note: sent with 'EM' if updateLambda in zifa.js is ever a stub again
 //           ("lambda fixed: update not written yet"), and with 'scoring',
 //           where it says what the trustworthiness is measured against.
-//     { type: 'frame', runId, iter, positions, logLikelihood, lambda }
+//     { type: 'frame', runId, iter, positions, dims, logLikelihood, lambda }
+//         dims: 2 or 3, the number of coordinates per cell. positions holds
+//         dims numbers per cell, interleaved [x0, y0, (z0), x1, ...]. This
+//         worker posts dims: 2 (a third dimension comes later in the series;
+//         see "Frames" in data/README.md).
 //         iter: M-steps done. Frame 0 is the starting parameters' picture.
-//         positions: Float32Array(2n) = E[z_i] for every cell, transferred.
+//         positions: Float32Array(dims * n) = E[z_i] for every cell, transferred.
 //         logLikelihood: log p(Y | the parameters of this frame). It never decreases.
 //         lambda: the dropout parameter of this frame.
 //     { type: 'metrics', runId, trustworthiness, k }
@@ -105,7 +109,7 @@ async function run(options, control) {
 
     // One frame per EM iteration: E[z] is the picture (K = 2).
     const positions = new Float32Array(stats.Ez);
-    control.post({ type: 'frame', iter: iteration, positions, logLikelihood: stats.logLikelihood, lambda: params.lambda }, [positions.buffer]);
+    control.post({ type: 'frame', iter: iteration, positions, dims: 2, logLikelihood: stats.logLikelihood, lambda: params.lambda }, [positions.buffer]);
 
     if (hasConverged(logLikelihoods, settings.tol) || iteration === settings.maxIter) break;
     params = mStep(stats, Y);

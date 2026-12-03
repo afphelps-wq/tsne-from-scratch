@@ -20,8 +20,30 @@
 //         values: Float32Array(N), one preservation per cell, transferred
 //         mean: their average
 
-import { squaredDistances, toRows, trustworthiness } from './tsne.js';
+import { squaredDistances, trustworthiness } from './tsne.js';
 import { scoringK } from './limits.js';
+
+// toRowsND(Y, dims)
+// What it is for: squaredDistances (tsne.js) wants one row per point, and a
+//   picture arrives flat: [x0, y0, (z0), x1, ...], dims numbers per cell.
+//   The same as toRows in tsne.js for dims = 2 (same rows, same numbers), for
+//   any number of dimensions.
+// Input:  Y = a flat array of dims * N numbers; dims = numbers per point, 1 or more.
+// Output: N plain arrays of dims numbers.
+//         Throws a RangeError if Y's length is not a multiple of dims.
+// Cost:   O(N * dims) time and memory.
+export function toRowsND(Y, dims = 2) {
+  if (!(Number.isInteger(dims) && dims >= 1)) throw new RangeError(`dims must be a whole number of 1 or more, got ${dims}`);
+  if (Y.length % dims !== 0) throw new RangeError(`a picture of ${Y.length} numbers cannot have ${dims} per cell`);
+  const N = Y.length / dims;
+  const rows = new Array(N);
+  for (let i = 0; i < N; i++) {
+    const row = new Array(dims);
+    for (let c = 0; c < dims; c++) row[c] = Y[dims * i + c];
+    rows[i] = row;
+  }
+  return rows;
+}
 
 export const SCORE_K = 10;    // neighborhood size of both scores, on every tab (fewer only for data of under 22 cells: scoringK)
 
@@ -113,16 +135,18 @@ export function knnPreservation(knnHigh, knnLow) {
 // What it is for: both scores of a finished picture in one call, for tests
 //   and for Node. (Workers use scoreAndReport, the same steps with
 //   checkpoints between them.)
-// Input:  X = N rows of D numbers, the original data; Y = Float64Array(2N)
-//         or any flat [x0, y0, x1, y1, ...] array, the picture;
-//         k = 10, or what scoringK allows for very small data.
+// Input:  X = N rows of D numbers, the original data; Y = a flat array of
+//         dims * N numbers, [x0, y0, (z0), x1, ...], the picture;
+//         k = 10, or what scoringK allows for very small data;
+//         dims = coordinates per cell in Y (2 or 3). Both scores only use
+//         distances, so they mean the same thing for any dims.
 // Output: { trustworthiness, preservation: Float64Array(N), meanPreservation, k }
 // Cost:   time O(N^2 D) for the distances + O(N^2 log N) for
 //         trustworthiness's ranking (about 2 s at N = 2,638); memory two
 //         N x N matrices of doubles.
-export function scoreEmbedding(X, Y, k = scoringK(X.length, SCORE_K)) {
+export function scoreEmbedding(X, Y, k = scoringK(X.length, SCORE_K), dims = 2) {
   const Dhigh = squaredDistances(X);
-  const Dlow = squaredDistances(toRows(Y));
+  const Dlow = squaredDistances(toRowsND(Y, dims));
   const preservation = knnPreservation(nearestNeighbors(Dhigh, k), nearestNeighbors(Dlow, k));
   return {
     trustworthiness: trustworthiness(Dhigh, Dlow, k),
@@ -132,12 +156,13 @@ export function scoreEmbedding(X, Y, k = scoringK(X.length, SCORE_K)) {
   };
 }
 
-// scoreAndReport(X, Y, { checkpoint, post, k })
+// scoreAndReport(X, Y, { checkpoint, post, k, dims })
 // What it is for: the scoring phase of every worker: compute the two scores
 //   and send the two messages described at the top of this file, yielding to
 //   the message queue between the slow steps so that pause and stop are
 //   answered.
-// Input:  X = N rows of D numbers; Y = flat picture, 2N numbers.
+// Input:  X = N rows of D numbers; Y = flat picture, dims * N numbers;
+//         dims = 2 (default) or 3.
 //         checkpoint = async () => boolean: lets queued messages run; false
 //           means the run was cancelled.
 //         post = (message, transferList) => void: sends a message to the page
@@ -149,10 +174,10 @@ export function scoreEmbedding(X, Y, k = scoringK(X.length, SCORE_K)) {
 //         k < N / 2) or there are too few cells for any k, nothing is
 //         scored and true is returned.
 // Cost:   as scoreEmbedding. The two N x N matrices are released on return.
-export async function scoreAndReport(X, Y, { checkpoint, post, k = scoringK(X.length, SCORE_K) }) {
+export async function scoreAndReport(X, Y, { checkpoint, post, k = scoringK(X.length, SCORE_K), dims = 2 }) {
   if (!(k >= 1 && k < X.length / 2)) return true;   // the formula's own limit on k
   const Dhigh = squaredDistances(X);
-  const Dlow = squaredDistances(toRows(Y));
+  const Dlow = squaredDistances(toRowsND(Y, dims));
   if (!(await checkpoint())) return false;
 
   // It sorts every row of the high-D distances, about 2 s at N = 2,638, and
