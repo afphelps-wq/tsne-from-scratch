@@ -11,8 +11,11 @@
 //   renderer.draw();              // paint one frame
 //   renderer.resize();            // call when the canvas changes size
 //
-//   renderer.enableInteraction({ onHover });   // rotate, zoom, pan, hover, keyboard
+//   renderer.enableInteraction({ onHover, onRotate });   // rotate, zoom, pan, hover, keyboard
 //       onHover(index | null, clientX, clientY) is called at most once per frame
+//       onRotate({ yaw, pitch }) (optional) after every camera move the VISITOR
+//       makes (drag, keys, wheel, pan), never after setView or auto-rotation:
+//       what the Compare tab's linked cameras listen to
 //   renderer.setAutoFit(bool);    // true while the embedding runs; the user's first pan or zoom sets it false
 //   renderer.getView();           // { targetX, targetY, targetZ, distance, yaw, pitch, autoFit } (a copy)
 //   renderer.setView(view);       // put the camera back where an earlier getView() found it
@@ -291,6 +294,7 @@ export function createRenderer3D(canvas) {
   let highlighted = null;       // a point to emphasize that is NOT under this canvas's mouse (setHighlight), or null
   let mouse = null;             // { clientX, clientY } while the mouse is over the canvas
   let onHover = null;           // the page's callback, set by enableInteraction
+  let onRotate = null;          // the page's camera callback (linked cameras), or null
   let interactive = false;      // has enableInteraction run?
   const pressed = new Map();    // pointers that are down (mouse button or fingers): id -> { x, y, dragging, rightButton }
   let hoverFrame = 0;           // the queued hover lookup's requestAnimationFrame id, or 0
@@ -640,6 +644,7 @@ export function createRenderer3D(canvas) {
     projectionStale = true;
     if (mouse) queueHover();
     requestDraw();
+    if (onRotate) onRotate({ yaw: camera.yaw, pitch: camera.pitch });   // only the visitor's own moves: setView never comes here
   }
 
   function refit() {
@@ -706,6 +711,7 @@ export function createRenderer3D(canvas) {
   function enableInteraction(callbacks = {}) {
     if (destroyed) return;
     onHover = callbacks.onHover || null;
+    onRotate = callbacks.onRotate || null;
     if (interactive) return;    // listeners already on: only the callback changes
     interactive = true;
     let pinchDistance = 0;      // distance between two fingers at the last event

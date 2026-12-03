@@ -64,6 +64,7 @@
 // properties: --swatch-color, --tooltip-x, --tooltip-y.
 
 import { createRenderer, STYLE } from './renderer.js';
+import { createRenderer3D } from './renderer3d.js';
 import { createKlChart } from './klChart.js';
 import { ALGORITHMS, SHARED_PHASES, unmetRequirement, choiceValue } from './algorithms.js';
 import {
@@ -130,6 +131,11 @@ const dom = {
   metricsCaption: document.querySelector('.metrics-caption'),
   scoringK: document.querySelectorAll('.scoring-k'),     // every place the Compare tab prints the scores' neighborhood size
   plotHintWhat: document.querySelector('.plot-hint-what'),
+  plotHint2d: document.querySelector('.plot-hint-2d'),     // how to move a 2D picture
+  plotHint3d: document.querySelector('.plot-hint-3d'),     // how to move a 3D one
+  autoRotate: document.querySelector('.auto-rotate'),       // the "Auto-rotate" row, shown for a 3D picture
+  autoRotateInput: document.querySelector('.auto-rotate-input'),
+  compareLinkToggle: document.querySelector('.compare-link-toggle'),   // "Link 3D cameras" on the Compare tab
   canvas: document.querySelector('.plot-canvas'),
   errorBanner: document.querySelector('.error-banner'),
   statusText: document.querySelector('.status-text'),
@@ -187,6 +193,9 @@ const dom = {
  **********************************************/
 
 let renderer = null;
+let rendererDims = 2;         // what the renderer on the plot draws: 2 (renderer.js) or 3 (renderer3d.js)
+let canvasObserver = null;    // the ResizeObserver on the plot canvas (moved to a fresh canvas when the renderer is swapped)
+let autoRotate = false;       // the "Auto-rotate" box: one answer for every tab's 3D picture
 let pet = null;               // the link to Ellie, the elephant pet (src/petBridge.js); quiet when the pet is not running
 let currentDataset = null;    // the Dataset (src/dataset.js) every tab works on; null until PBMC3k has loaded
 let cellColors = null;        // Float32Array(3N): r, g, b of every cell, from the dataset's active label column
@@ -252,10 +261,21 @@ init().catch(showPageError);
 
 async function init() {
   if (ALGORITHMS.length === 0) throw new Error('src/algorithms.js lists no algorithms.');
-  renderer = createRenderer(dom.canvas);            // throws if WebGL is unavailable
-  renderer.enableInteraction({ onHover: hoverPlot });
+  renderer = makeRenderer(2);                        // throws if WebGL is unavailable
   window.addEventListener('resize', () => { renderer.resize(); resizeChart(); });
-  new ResizeObserver(() => renderer.resize()).observe(dom.canvas);   // layout changes without a window resize
+  canvasObserver = new ResizeObserver(() => renderer.resize());
+  canvasObserver.observe(dom.canvas);                 // layout changes without a window resize
+  // Auto-rotate is never turned on for a visitor who asks for less motion
+  // (renderer3d.js checks too): the box says so rather than doing nothing.
+  const reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  if (reducedMotion && reducedMotion.matches) {
+    dom.autoRotateInput.disabled = true;
+    dom.autoRotate.title = 'Off: this device asks for reduced motion.';
+  }
+  dom.autoRotateInput.addEventListener('change', () => {
+    autoRotate = dom.autoRotateInput.checked;
+    if (rendererDims === 3) renderer.setAutoRotate(autoRotate);
+  });
   new ResizeObserver(resizeChart).observe(dom.chart);
 
   buildDatasetBar();
@@ -274,6 +294,7 @@ async function init() {
     algorithms: ALGORITHMS.map(({ id, label }) => ({ id, label })),
     onRun: runFromPanel,                             // a panel's button: run that algorithm here
     onHover: showTooltip,
+    linkToggle: dom.compareLinkToggle,
   });
   dom.compareRunAll.addEventListener('click', runAll);
   // "Color by neighbor preservation": the legend panel's checkbox and the
@@ -440,7 +461,7 @@ function activate(tab) {
 // A tab is going out of view behind another algorithm's: remember its camera
 // and stop its work.
 function leave(tab) {
-  tab.views[tab.dims] = renderer.getView();
+  tab.views[rendererDims] = renderer.getView();      // the renderer's own kind of view (2D or 3D)
   park(tab);
 }
 
@@ -482,7 +503,7 @@ function comeBack(tab) {
 function showCompare() {
   if (comparing) return;
   if (active) {
-    active.view = renderer.getView();
+    active.views[rendererDims] = renderer.getView();
     active = null;
   }
   comparing = true;
@@ -1018,7 +1039,12 @@ function onWorkerMessage(tab, message) {
       setReadouts(tab, 'frame', message);
       if (tab === active) pet?.notify('frame');
       addChartPoint(tab, message);
-      if (tab === active) {
+      if (tab === active && rendererDims !== tab.dims) {
+        // The run on screen draws another number of dimensions than the
+        // last one (the View choice changed): swap renderers and redraw.
+        tab.views[rendererDims] = renderer.getView();
+        show(tab);
+      } else if (tab === active) {
         renderer.setPositions(message.positions, tab.dims);
         if (renderer.getView().autoFit) renderer.fitToData();
         renderer.draw();
@@ -1347,8 +1373,9 @@ function show(tab) {
   showError(tab);
   showChart(tab);
 
-  // The shared plot: this tab's colors (and the legend that explains them),
-  // styles, last positions and camera.
+  // The shared plot: the renderer for this tab's number of dimensions, its
+  // colors (and the legend that explains them), styles, last positions and camera.
+  usePlotRenderer(tab.dims);
   showColoring(tab);
   renderer.setStyles(tab.styles);
   showLegendRing(tab);
@@ -1358,6 +1385,52 @@ function show(tab) {
   else renderer.setAutoFit(true);
   if (renderer.getView().autoFit) renderer.fitToData();
   renderer.draw();
+}
+
+// makeRenderer(dims)
+// What it is for: the renderer for a picture of `dims` dimensions on the
+//   plot canvas (dom.canvas): renderer.js for 2, renderer3d.js for 3, with
+//   hover wired to the tooltip and, in 3D, the Auto-rotate setting.
+// Output: the renderer (both have the same calls; see renderer3d.js).
+function makeRenderer(dims) {
+  const made = dims === 3 ? createRenderer3D(dom.canvas) : createRenderer(dom.canvas);
+  made.enableInteraction({ onHover: hoverPlot });
+  if (dims === 3) made.setAutoRotate(autoRotate);
+  rendererDims = dims;
+  showPlotMode(dims);
+  return made;
+}
+
+// usePlotRenderer(dims)
+// What it is for: makes sure the plot's renderer draws `dims` dimensions.
+//   A canvas keeps the first kind of context it was given, and renderer.js
+//   has no destroy() for its event listeners, so the swap uses a FRESH
+//   canvas element with the same class, role and name, put where the old one
+//   was; the old one (and with it renderer.js's listeners) is let go.
+// Output: true if the renderer was swapped. Costs a new WebGL context (a few
+//   milliseconds) when it is; nothing otherwise.
+function usePlotRenderer(dims) {
+  if (dims === rendererDims) return false;
+  if (typeof renderer.destroy === 'function') renderer.destroy();   // renderer3d.js frees its GPU memory and listeners
+  const fresh = dom.canvas.cloneNode(false);          // the same attributes, no context yet
+  canvasObserver.unobserve(dom.canvas);
+  dom.canvas.replaceWith(fresh);
+  dom.canvas = fresh;
+  canvasObserver.observe(fresh);
+  renderer = makeRenderer(dims);
+  return true;
+}
+
+// The parts of the plot panel that depend on whether the picture is 2D or
+// 3D: the hint under it, the Auto-rotate box, and whether the canvas takes
+// the keyboard focus (a 3D picture turns with the arrow keys).
+function showPlotMode(dims) {
+  const three = dims === 3;
+  dom.plotHint2d.classList.toggle('is-hidden', three);
+  dom.plotHint3d.classList.toggle('is-hidden', !three);
+  dom.autoRotate.classList.toggle('is-hidden', !three);
+  if (three) dom.canvas.tabIndex = 0;
+  else dom.canvas.removeAttribute('tabindex');
 }
 
 function setPhase(tab, next) {
@@ -1434,6 +1507,7 @@ function plotLabel(tab) {
   let by = 'colored by cell type';                   // the built-in data, and before any data has arrived
   if (currentDataset && currentDataset.source !== 'builtin') by = column ? `colored by ${column.name}` : 'all in one color';
   if (showsPreservation(tab)) by = 'colored by neighbor preservation';
+  if (tab.dims === 3) return `Animated 3D ${tab.config.label} plot of the cells, ${by}. Drag or use the arrow keys to rotate it, plus and minus to zoom, 0 to fit.`;
   return `Animated ${tab.config.label} plot of the cells, ${by}`;
 }
 
