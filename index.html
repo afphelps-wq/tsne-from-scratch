@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cellscape: t-SNE from scratch, with UMAP, scvis and ZIFA</title>
+  <title>Cellscape: Dimensionality Reduction Playground</title>
   <meta name="description" content="Four ways to draw the same 2,638 blood cells in 2D, running in your browser: t-SNE, UMAP, scvis and ZIFA, with their scores side by side.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <!-- The two typefaces of the page (style.css: --font-body, --font-mono).
@@ -23,7 +23,7 @@
       <a class="brand" href="./">
         <span class="brand-dot"></span>
         <span class="brand-name">Cellscape</span>
-        <span class="brand-sub">t-SNE from scratch</span>
+        <span class="brand-sub">Dimensionality Reduction Playground</span>
       </a>
       <nav class="top-nav" aria-label="Sections">
         <a class="top-nav-link" href="#playground">Playground</a>
@@ -32,6 +32,10 @@
         <!-- .top-nav-link-keep: the one link that stays when the window is narrow -->
         <a class="top-nav-link top-nav-link-keep" href="about.html">About</a>
       </nav>
+      <div class="ellie">
+        <button class="ellie-button" type="button" title="Start Ellie, the elephant who comments on your runs (a Mac app)"><span aria-hidden="true">🐘</span> Ellie</button>
+        <p class="ellie-status" role="status" hidden></p>
+      </div>
       <p class="top-readout"><span class="visually-hidden">Dataset: </span><span class="top-readout-name">PBMC3k</span> <span aria-hidden="true">&middot;</span> <span class="top-readout-cells">2,638</span><span class="visually-hidden"> cells</span></p>
     </div>
   </header>
@@ -39,8 +43,8 @@
   <div class="site">
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero-text">
-      <p class="eyebrow">15-113 &middot; Project 3</p>
-      <h1 class="hero-title" id="hero-title">t-SNE, written from scratch.</h1>
+      <p class="eyebrow">Single-cell RNA-seq &middot; In your browser</p>
+      <h1 class="hero-title" id="hero-title">Dimensionality Reduction Playground</h1>
       <!-- The same sentence as the playground's .page-tagline, which is not shown (style.css). -->
       <p class="hero-sub">Four ways to draw single cells in 2D: t-SNE, UMAP, scvis and ZIFA, on PBMC3k or your own data.</p>
       <div class="hero-actions">
@@ -66,7 +70,7 @@
   <div class="shell" id="playground">
   <main class="page">
     <header>
-      <h1 class="page-title">Cellscape: t-SNE from scratch</h1>
+      <h1 class="page-title">Cellscape: Dimensionality Reduction Playground</h1>
       <!-- The page began as t-SNE alone and kept its name; this line says what else is here. -->
       <p class="page-tagline">Four ways to draw single cells in 2D: t-SNE, UMAP, scvis and ZIFA, on PBMC3k or your own data.</p>
       <!-- Which data every tab works on. main.js fills in the name and builds the

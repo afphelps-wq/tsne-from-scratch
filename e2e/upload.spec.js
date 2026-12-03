@@ -301,7 +301,7 @@ test('8. at 375 px the whole upload flow works, with no sideways scrolling', asy
 
 test('9. the page around the playground: one heading, section links that do not switch tabs', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('t-SNE, written from scratch.');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Dimensionality Reduction Playground');
   await expect(page.locator('.top-readout')).toContainText('PBMC3k');
   // The intro under the tab bar is the registry's, word for word.
   await page.getByRole('tab', { name: 'UMAP', exact: true }).click();
