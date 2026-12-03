@@ -219,10 +219,11 @@ function newTab(config) {
     statusText: 'Loading data...',
     note: null,               // a line the worker has to say about this run (status messages' `note`), or null
     error: null,              // text for the error banner, or null
-    positions: null,          // the last frame: Float32Array(2N)
+    positions: null,          // the last frame: Float32Array(dims * N)
+    dims: 2,                  // coordinates per cell in `positions` (the last frame's dims: 2 or 3)
     colors: null,             // Float32Array(3N): the current run's neighbor-preservation colors, made when first shown; null for the shared label colors
     styles: null,             // Uint8Array(N) of renderer STYLE values from the worker, or null: every cell a dot
-    view: null,               // the camera when the tab was last on screen (renderer.getView())
+    views: {},                // dims -> the camera when the tab was last on screen with pictures of that many dimensions (renderer.getView())
     chart: null,              // its line chart (src/klChart.js), if the entry has one
     chartBacklog: [],         // chart points that arrived while the tab was hidden
     sliders: {},              // id -> { input, output, autoBox, hints, hint, config, limitNote, wanted } for the generated controls
@@ -439,7 +440,7 @@ function activate(tab) {
 // A tab is going out of view behind another algorithm's: remember its camera
 // and stop its work.
 function leave(tab) {
-  tab.view = renderer.getView();
+  tab.views[tab.dims] = renderer.getView();
   park(tab);
 }
 
@@ -519,6 +520,7 @@ function petSnapshot() {
       metrics: active.lastMetrics,
       preservation: active.lastPreservation,
       positions: active.positions,
+      dims: active.dims,
       runtimeMs: active.elapsedMs + (active.clockStart === null ? 0 : performance.now() - active.clockStart),
     },
     compare: [...tabs.values()].filter((tab) => tab !== active).map((tab) => ({ id: tab.config.id, label: tab.config.label, result: finishedRun(tab) })),
@@ -530,6 +532,7 @@ function finishedRun(tab) {
   if (tab.phase !== 'done' || !tab.positions) return null;
   return {
     positions: tab.positions,
+    dims: tab.dims,
     trustworthiness: tab.lastMetrics ? tab.lastMetrics.trustworthiness : null,
     k: tab.lastMetrics ? tab.lastMetrics.k : null,
     preservation: tab.lastPreservation,
@@ -558,6 +561,7 @@ function compareEntry(tab) {
     ...state,                                        // kind, message, action, status
     runId: tab.runId,
     positions: state.picture ? tab.positions : null,
+    dims: tab.dims,
     styles: tab.styles,
     trustworthiness: tab.lastMetrics ? tab.lastMetrics.trustworthiness : null,
     k: tab.lastMetrics ? tab.lastMetrics.k : null,
@@ -578,7 +582,7 @@ function progressText(tab) {
 // shows (a frame arrived): the cheap path. Anything else: refreshCompare().
 function showFrameInCompare(tab) {
   const at = [...tabs.values()].indexOf(tab);
-  if (!compare.frame(at, tab.runId, tab.positions, compareEntry(tab).status)) refreshCompare();
+  if (!compare.frame(at, tab.runId, tab.positions, compareEntry(tab).status, tab.dims)) refreshCompare();
 }
 
 // A panel's button was pressed. A run that failed is looked at on its own
@@ -717,9 +721,10 @@ function resetTab(tab) {
   tab.note = null;
   tab.error = null;
   tab.positions = null;
+  tab.dims = 2;
   tab.colors = null;
   tab.styles = null;
-  tab.view = null;
+  tab.views = {};
   tab.chart = null;                                  // showChart() makes an empty one when the tab is next shown
   tab.chartBacklog.length = 0;
   for (const value of Object.values(tab.readoutValues)) value.textContent = BLANK;
@@ -971,7 +976,7 @@ function start(tab) {
     // showChart() makes it a new, empty chart when it is next shown. The same
     // for its camera: no saved view means "fit the new picture".
     tab.chart = null;
-    tab.view = null;
+    tab.views = {};
     tab.colors = null;
   }
   tab.worker.postMessage({ type: 'start', runId: tab.runId, ...tab.options });
@@ -1008,12 +1013,13 @@ function onWorkerMessage(tab, message) {
       break;
     case 'frame':
       tab.positions = message.positions;
+      tab.dims = message.dims ?? 2;                  // a worker from before dims was added sends none: 2
       tab.lastFrame = message;
       setReadouts(tab, 'frame', message);
       if (tab === active) pet?.notify('frame');
       addChartPoint(tab, message);
       if (tab === active) {
-        renderer.setPositions(message.positions);
+        renderer.setPositions(message.positions, tab.dims);
         if (renderer.getView().autoFit) renderer.fitToData();
         renderer.draw();
       } else if (comparing) {
@@ -1343,8 +1349,9 @@ function show(tab) {
   showColoring(tab);
   renderer.setStyles(tab.styles);
   showLegendRing(tab);
-  renderer.setPositions(tab.positions || NO_POINTS);
-  if (tab.view) renderer.setView(tab.view);
+  renderer.setPositions(tab.positions || NO_POINTS, tab.dims);
+  const saved = tab.views[tab.dims];                 // the camera for pictures of this many dimensions
+  if (saved) renderer.setView(saved);
   else renderer.setAutoFit(true);
   if (renderer.getView().autoFit) renderer.fitToData();
   renderer.draw();

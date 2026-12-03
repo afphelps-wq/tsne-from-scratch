@@ -24,16 +24,20 @@ export const PET_PORT = 47213;
 // What it is for: the one message the pet reads.
 // Input:  dataset = the current Dataset (src/dataset.js), or null
 //         tab     = { id, label, runId, phase, options, frame, metrics,
-//                     preservation, positions, runtimeMs } for the algorithm
-//                   tab on screen, or null (the Compare tab, or no data yet).
-//                   positions is Float32Array(2N) or null; preservation is
+//                     preservation, positions, dims, runtimeMs } for the
+//                   algorithm tab on screen, or null (the Compare tab, or no
+//                   data yet). positions is Float32Array(dims * N) or null,
+//                   dims 2 or 3 (2 if left out); preservation is
 //                   { values: Float32Array(N), mean, k } or null.
 //         compare = [{ id, label, result }] for the other tabs; result is
-//                   the tab's latest finished run (main.js captureResult) or null
+//                   the tab's finished run (main.js finishedRun) or null
 // Output: { dataset, tab, compare } with every array reduced to a summary.
+//   tab.dims says whether the picture on screen is 2D or 3D: a count,
+//   never a position. (The frame summary leaves out the frame's own dims,
+//   which says the same.)
 //   Per label of the active label column: its cell count, the centroid and
-//   root-mean-square spread of its cells in the current picture, and its
-//   cells' mean neighbor preservation.
+//   root-mean-square spread of its cells in the current picture (cx, cy,
+//   and cz for a 3D picture), and its cells' mean neighbor preservation.
 // Cost:   O(N) per call.
 export function summarize({ dataset, tab, compare = [] }) {
   const column = dataset && dataset.activeLabel >= 0 ? dataset.labelColumns[dataset.activeLabel] : null;
@@ -58,7 +62,7 @@ export function summarize({ dataset, tab, compare = [] }) {
       runId: tab.runId,
       phase: tab.phase,
       options: plainNumbers(tab.options),
-      frame: tab.frame ? plainNumbers(tab.frame, ['type', 'runId', 'positions']) : null,
+      frame: tab.frame ? plainNumbers(tab.frame, ['type', 'runId', 'positions', 'dims']) : null,
       trustworthiness: tab.metrics ? tab.metrics.trustworthiness ?? null : null,
       k: tab.metrics ? tab.metrics.k ?? null : null,
       preservation: tab.preservation ? {
@@ -66,7 +70,8 @@ export function summarize({ dataset, tab, compare = [] }) {
         k: tab.preservation.k,
         byLabel: column ? labelMeans(column, tab.preservation.values) : [],
       } : null,
-      clusters: column && tab.positions ? labelGeometry(column, tab.positions) : [],
+      dims: tab.dims ?? 2,
+      clusters: column && tab.positions ? labelGeometry(column, tab.positions, tab.dims ?? 2) : [],
       runtimeMs: tab.runtimeMs ?? null,
     };
   }
@@ -106,21 +111,24 @@ function labelMeans(column, values) {
 }
 
 // Each label's centroid and RMS distance from it, in the picture's units.
-function labelGeometry(column, positions) {
+// positions holds dims numbers per cell (2 or 3). For dims = 2 the result is
+// exactly what it was before 3D existed ({ name, count, cx, cy, spread });
+// a 3D picture adds cz. O(N * dims).
+function labelGeometry(column, positions, dims = 2) {
   const L = column.categories.length;
-  if (positions.length !== 2 * column.codes.length) return [];
-  const sx = new Float64Array(L), sy = new Float64Array(L), sxx = new Float64Array(L), n = new Float64Array(L);
+  if (positions.length !== dims * column.codes.length) return [];
+  const sx = new Float64Array(L), sy = new Float64Array(L), sz = new Float64Array(L), sxx = new Float64Array(L), n = new Float64Array(L);
   column.codes.forEach((c, i) => {
-    const x = positions[2 * i], y = positions[2 * i + 1];
-    if (c < 0 || c >= L || !Number.isFinite(x) || !Number.isFinite(y)) return;
-    sx[c] += x; sy[c] += y; sxx[c] += x * x + y * y; n[c] += 1;
+    const x = positions[dims * i], y = positions[dims * i + 1], z = dims === 3 ? positions[dims * i + 2] : 0;
+    if (c < 0 || c >= L || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    sx[c] += x; sy[c] += y; sz[c] += z; sxx[c] += x * x + y * y + z * z; n[c] += 1;
   });
   const out = [];
   for (let c = 0; c < L; c++) {
     if (!n[c]) continue;
-    const cx = sx[c] / n[c], cy = sy[c] / n[c];
-    const spread = Math.sqrt(Math.max(0, sxx[c] / n[c] - cx * cx - cy * cy));
-    out.push({ name: column.categories[c], count: n[c], cx, cy, spread });
+    const cx = sx[c] / n[c], cy = sy[c] / n[c], cz = sz[c] / n[c];
+    const spread = Math.sqrt(Math.max(0, sxx[c] / n[c] - cx * cx - cy * cy - cz * cz));
+    out.push(dims === 3 ? { name: column.categories[c], count: n[c], cx, cy, cz, spread } : { name: column.categories[c], count: n[c], cx, cy, spread });
   }
   return out;
 }
