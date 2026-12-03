@@ -419,7 +419,8 @@ test('a file with only a header, an empty file, and a plan with no feature colum
   await rejectsWith(parseCsv(csv('', 'empty.csv'), plan), { file: 'empty.csv', problem: /is empty/ });
   await rejectsWith(parseCsv(csv('id,x\na,1\n', 'none.csv'), { ...plan, featureColumns: [] }), { file: 'none.csv', problem: /no column is marked as holding numbers/, fix: /role "feature"/ });
   // A plan made for a comma file, used on a tab file: the columns it names do not exist.
-  await rejectsWith(parseCsv(csv('id\tx\na\t1\n', 'tabs.tsv'), plan), { file: 'tabs.tsv', line: 1, problem: /refers to column 2, but this line has only 1 fields/, fix: /delimiter is probably wrong/ });
+  // (Reported at the first data line: a header may have one field fewer than the data, as R writes it.)
+  await rejectsWith(parseCsv(csv('id\tx\na\t1\n', 'tabs.tsv'), plan), { file: 'tabs.tsv', line: 2, problem: /refers to column 2, but this line has only 1 fields/, fix: /delimiter is probably wrong/ });
 });
 
 test('a table with more cells than the limit is refused, with a hint about its orientation', async () => {

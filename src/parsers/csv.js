@@ -40,7 +40,7 @@ export const DELIMITERS = [
 ];
 
 // What counts as "no value here", compared without regard to case.
-const MISSING_TOKENS = new Set(['', 'na', 'nan', 'null']);
+const MISSING_TOKENS = new Set(['', 'na', 'nan', 'null', 'n/a', '#n/a']);   // compared in lower case
 
 // A count table that is emptier than this is returned sparse (CSR): at 30%
 // filled, 8 bytes per stored entry is still less than 4 bytes for every cell.
@@ -195,10 +195,21 @@ export function parseNumber(bytes, start, end) {
 //   into records, and
 //     - picks the delimiter (comma, tab or semicolon) that splits the most
 //       records into the same number of fields, more than one;
-//     - says there is a header if the first record holds no number;
+//     - says there is a header if the first record holds no number, or if
+//       its numbers are column NUMBERS (0, 1, 2, ... or 1, 2, 3, ...: what
+//       pandas writes for a table whose columns have no names). A header
+//       with one name fewer than the lines have fields is R's write.table,
+//       which writes nothing over the row names: the names then belong to
+//       the columns after the first (columnNames);
 //     - types each column from the sampled rows: 'integer' (whole numbers
 //       only), 'numeric', 'text', or 'empty' (nothing but missing values:
-//       empty, NA, NaN, null);
+//       empty, NA, NaN, null, N/A). A column of numbers stays a column of
+//       numbers if a few of its values are something else ("-", "inf", a
+//       typo): at most STRAY_SHARE of them. The load then stops at that
+//       value and names its line, where calling the whole column text
+//       would silently turn a measurement into a label;
+//     - notes a first column that just numbers the rows (rowNumbers: 0, 1,
+//       2, ... or 1, 2, 3, ...), which is an id and not a measurement;
 //     - guesses the orientation: if the header's names look like cell
 //       barcodes (ACGT...-1), the cells are the columns.
 // Input:  file = a Blob or File.
@@ -213,8 +224,9 @@ export function parseNumber(bytes, start, end) {
 //     sampledRows,                      how many data rows the guess is based on
 //     complete,                         true if that was the whole file
 //     estimatedRows,                    data rows in the whole file (exact if complete; null if unknown)
-//     columns: [{ index, name, type, distinct, examples: string[], missing }],
-//                                       distinct = different values among the sampled rows
+//     columns: [{ index, name, type, distinct, examples: string[], missing, rowNumbers }],
+//                                       distinct = different values among the sampled rows;
+//                                       rowNumbers = the column just counts the rows
 //     orientation: 'cellsAsRows' | 'cellsAsColumns',
 //     plan }                            defaultPlan(...) of all the above
 //   Throws a ParseError for an empty file.
@@ -260,34 +272,41 @@ export async function sniff(file, overrides = {}) {
   const numberOf = (text) => { const bytes = encoder.encode(text); return parseNumber(bytes, 0, bytes.length); };
   const missing = (text) => MISSING_TOKENS.has(text.trim().toLowerCase());
 
-  // --- header: the first record holds no number. (A table of text only is
-  // taken to have one as well: a file without column names is the rarer case,
-  // and the visitor can untick "has a header" in the preview.)
+  // --- header: the first record holds no number, or only column numbers.
+  // (A table of text only is taken to have one as well: a file without
+  // column names is the rarer case, and the visitor can untick "has a
+  // header" in the preview.)
   const hasHeader = typeof overrides.hasHeader === 'boolean'
     ? overrides.hasHeader
-    : !table[0].some((text) => !missing(text) && !Number.isNaN(numberOf(text)));
+    : !table[0].some((text) => !missing(text) && !Number.isNaN(numberOf(text))) || isNumberedHeader(table[0], table.slice(1), numberOf);
   const dataRows = (hasHeader ? table.slice(1) : table).filter((row) => row.length === nColumns);
-  const header = hasHeader
-    ? Array.from({ length: nColumns }, (_, c) => (table[0][c] !== undefined && table[0][c] !== '' ? table[0][c] : `Column ${c + 1}`))
-    : Array.from({ length: nColumns }, (_, c) => `Column ${c + 1}`);
+  const header = columnNames(hasHeader ? table[0] : null, nColumns);
 
   // --- columns
   const columns = header.map((columnName, index) => {
-    let integer = true, numeric = true, missingCount = 0;
+    let integer = true, numbers = 0, others = 0, missingCount = 0;
+    let rowNumbers = dataRows.length >= 3;             // 0, 1, 2, ... or 1, 2, 3, ... down the sampled rows?
+    let firstNumber = NaN;
     const seen = new Set();
-    for (const row of dataRows) {
-      const text = row[index];
-      if (missing(text)) { missingCount += 1; continue; }
+    for (let r = 0; r < dataRows.length; r++) {
+      const text = dataRows[r][index];
+      if (missing(text)) { missingCount += 1; rowNumbers = false; continue; }
       seen.add(text);
-      if (!numeric) continue;
       const value = numberOf(text);
-      if (Number.isNaN(value)) { numeric = false; integer = false; } else if (value !== Math.floor(value)) integer = false;
+      if (Number.isNaN(value)) { others += 1; rowNumbers = false; continue; }
+      numbers += 1;
+      if (value !== Math.floor(value)) integer = false;
+      if (r === 0) firstNumber = value;
+      if (value !== firstNumber + r) rowNumbers = false;
     }
+    // Numbers, even if a few values are something else (see STRAY_SHARE).
+    const numeric = numbers > 0 && others <= STRAY_SHARE * (numbers + others);
     let type = 'text';
     if (seen.size === 0) type = 'empty';
-    else if (integer) type = 'integer';
+    else if (numeric && integer) type = 'integer';
     else if (numeric) type = 'numeric';
-    return { index, name: columnName, type, distinct: seen.size, examples: Array.from(seen).slice(0, 3), missing: missingCount };
+    rowNumbers = rowNumbers && type === 'integer' && (firstNumber === 0 || firstNumber === 1);
+    return { index, name: columnName, type, distinct: seen.size, examples: Array.from(seen).slice(0, 3), missing: missingCount, rowNumbers };
   });
 
   // --- orientation: barcodes across the top mean one column per cell
@@ -316,6 +335,70 @@ export async function sniff(file, overrides = {}) {
 }
 
 const encoder = new TextEncoder();
+
+// The share of a column's sampled values that may be something other than a
+// number while the column still counts as numbers. One "N/A" or "-" in a
+// thousand measurements is a slip to be reported, not a reason to treat the
+// measurements as names.
+const STRAY_SHARE = 0.1;
+
+// A first column of whole numbers with one of these names is an id, not a
+// measurement. "Column 1" is the name given to a column whose header field
+// is empty, which is how pandas writes an index that has no name.
+const ID_NAME = /^(column 1|unnamed.*|ids?|cells?|cell[_ .]?(ids?|names?)|index|barcodes?|obs[_ .]?names?|names?|row[_ .]?names?)$/i;
+
+// columnNames(headerFields, nColumns)
+// What it is for: the name of every column, the same way everywhere a table
+//   is read (the preview, the full parse, a metadata table), so that what the
+//   preview calls a column is what an error message and a label column call it.
+// Rules:  no header at all (null): "Column 1", "Column 2", ...
+//         an empty name: "Column N" for that column.
+//         one name fewer than there are columns: R's write.table, which
+//         writes no name over the row names. The names belong to the columns
+//         after the first, and the first is "Column 1".
+// Input:  headerFields = the fields of the header line as text, or null;
+//         nColumns = fields per data line.
+// Output: string[nColumns].
+// Cost:   O(nColumns).
+export function columnNames(headerFields, nColumns) {
+  const shift = headerFields && headerFields.length === nColumns - 1 ? 1 : 0;
+  return Array.from({ length: nColumns }, (_, c) => {
+    const text = headerFields && c >= shift ? headerFields[c - shift] : undefined;
+    return text !== undefined && text.trim() !== '' ? text : `Column ${c + 1}`;
+  });
+}
+
+// isNumberedHeader(first, rows, numberOf)
+// What it is for: tells a header whose names are numbers from a first line
+//   of data. pandas names the columns of a table without column names 0, 1,
+//   2, ..., and R writes V1, V2 or 1, 2, 3: `pd.DataFrame(pcs).to_csv()`
+//   starts with ",0,1,2,...,49". Read as data, that line would become a cell
+//   far away from all the others.
+// Rule:   every number in the first record is a whole number written with
+//   digits only, and in order they count up by one, and either they start
+//   at 0 (pandas) or another field of the record is not a number (the
+//   index's name, or its empty place: ",1,2,3" or "cell,1,2,3"). A first
+//   line "1,2,3" on its own is taken as data. With only two numbers, a
+//   value with a decimal point further down is needed as well.
+// Input:  first = the first record's fields as text; rows = the records
+//         after it; numberOf(text) = the number a field holds, or NaN.
+// Output: boolean.
+// Cost:   O(fields), plus O(sampled values) in the two-number case.
+export function isNumberedHeader(first, rows, numberOf) {
+  const counted = [];
+  let others = 0;
+  for (const field of first) {
+    const text = field.trim();
+    if (/^\d+$/.test(text)) counted.push(Number(text));
+    else if (text !== '' && !Number.isNaN(numberOf(text))) return false;   // 1.5, -2, 1e3: a measurement, so this is data
+    else others += 1;                                                    // text, or empty
+  }
+  if (counted.length < 2 || counted[0] > 1) return false;
+  for (let i = 1; i < counted.length; i++) if (counted[i] !== counted[0] + i) return false;
+  if (counted[0] === 1 && others === 0) return false;              // "1,2,3": as likely a line of data
+  if (counted.length >= 3) return true;
+  return rows.some((row) => row.some((text) => { const value = numberOf(text); return !Number.isNaN(value) && value !== Math.floor(value); }));
+}
 
 // The complete records at the start of a file, each as its own Uint8Array.
 // If the sample is not the whole file, its last record may be cut off and is
@@ -359,7 +442,14 @@ export function defaultPlan({ delimiter, hasHeader, orientation, columns, sample
       missing: 'reject',
     };
   }
-  const idColumn = columns.find((column) => column.type === 'text' && column.distinct === sampledRows - column.missing && column.distinct > 1);
+  let idColumn = columns.find((column) => column.type === 'text' && column.distinct === sampledRows - column.missing && column.distinct > 1);
+  // No column of names: a first column of whole numbers, all different, that
+  // counts the rows (pandas' default index) or is called what an id is
+  // called, is the id. Used as a measurement it would be by far the largest
+  // one, and the picture would be a picture of the row number.
+  const first = columns[0];
+  if (!idColumn && first && first.type === 'integer' && first.missing === 0 && first.distinct === sampledRows && sampledRows > 1
+      && (first.rowNumbers || (hasHeader && ID_NAME.test(first.name)))) idColumn = first;   // without a header every first column is "Column 1"
   const wholeNumberColumns = columns.filter((column) => column.type === 'integer').length;
   const countsLike = wholeNumberColumns >= MIN_COUNT_COLUMNS;
   const featureColumns = [], labelColumns = [];
@@ -444,8 +534,9 @@ export async function parseCsv(file, plan, { onProgress = null, signal = null, c
 
   // ----------------------------------------------------------------- pass 1
   const fields = createFields();
-  let nColumns = -1;                      // fields per line, fixed by the first line
-  let header = null;                      // column names
+  let nColumns = -1;                      // fields per line, fixed by the first data line
+  let headerFields = null;                // the header line's fields, as text
+  let header = null;                      // column names (columnNames), once nColumns is known
   let lines = 0;                          // data lines seen
   let droppedLines = 0;
   const dropped = plan.missing === 'dropRows' ? createGrowable(Uint8Array) : null;   // per data line: 1 = has a missing value
@@ -459,19 +550,24 @@ export async function parseCsv(file, plan, { onProgress = null, signal = null, c
   await readLines(file, (bytes, start, end, line) => {
     if (start === end) return;                                   // blank lines are skipped
     splitRecord(bytes, start, end, delimiter, fields);
+    if (plan.hasHeader && headerFields === null) {               // the header: the first line that is not blank
+      headerFields = Array.from({ length: fields.count }, (_, c) => fieldText(bytes, fields, c));
+      return;
+    }
     if (nColumns < 0) {
       nColumns = fields.count;
+      // A header with one name fewer than this is R's write.table (columnNames); any other difference is a fault.
+      if (headerFields && headerFields.length !== nColumns && headerFields.length !== nColumns - 1) {
+        throw new ParseError(name, line, `this line has ${nColumns.toLocaleString('en-US')} fields, but the first line has ${headerFields.length.toLocaleString('en-US')}.`,
+          'Look at that line for a missing or extra delimiter, or a double quote that is never closed.');
+      }
       if (maxColumn >= nColumns) {
         throw new ParseError(name, line, `the plan refers to column ${maxColumn + 1}, but this line has only ${nColumns} fields.`,
           'The delimiter is probably wrong: pick another one in the preview.');
       }
     } else if (fields.count !== nColumns) {
-      throw new ParseError(name, line, `this line has ${fields.count.toLocaleString('en-US')} fields, but the first line has ${nColumns.toLocaleString('en-US')}.`,
+      throw new ParseError(name, line, `this line has ${fields.count.toLocaleString('en-US')} fields, but the first line has ${(headerFields ? headerFields.length : nColumns).toLocaleString('en-US')}${headerFields && headerFields.length !== nColumns ? ` names and the lines after it ${nColumns.toLocaleString('en-US')} fields` : ''}.`,
         'Look at that line for a missing or extra delimiter, or a double quote that is never closed.');
-    }
-    if (plan.hasHeader && header === null) {                     // the header: the first line that is not blank
-      header = Array.from({ length: nColumns }, (_, c) => fieldText(bytes, fields, c));
-      return;
     }
     let hasMissing = false;
     if (dropped) {
@@ -494,12 +590,12 @@ export async function parseCsv(file, plan, { onProgress = null, signal = null, c
     lines += 1;
   }, { onProgress: progress((share) => 0.3 * share), signal, quoted: true });
 
-  if (nColumns < 0) throw new ParseError(name, null, 'the file is empty.', 'Choose a CSV or TSV file with one line per cell (or per gene).');
+  if (nColumns < 0 && headerFields === null) throw new ParseError(name, null, 'the file is empty.', 'Choose a CSV or TSV file with one line per cell (or per gene).');
   if (lines === 0) {
     throw new ParseError(name, null, 'the file has a header line but no data lines.',
       'Check that the export finished: after the header there should be one line per cell (or per gene).');
   }
-  if (!header) header = Array.from({ length: nColumns }, (_, c) => `Column ${c + 1}`);
+  header = columnNames(headerFields, nColumns);
   const keptLines = lines - droppedLines;
   if (keptLines === 0) {
     throw new ParseError(name, null, 'every line has a missing value in a feature column, so none is left.',
@@ -571,7 +667,8 @@ export async function parseCsv(file, plan, { onProgress = null, signal = null, c
         }
       }
       if (value === 0) continue;
-      if (integerCounts && (value < 0 || value !== Math.floor(value))) integerCounts = false;
+      // Not counts if negative, fractional, or too large for the 32-bit store of counts.
+      if (integerCounts && (value < 0 || value !== Math.floor(value) || value > 4294967295)) integerCounts = false;
       if (byColumns) cellOf.push(target);
       featureOf.push(byColumns ? row : c);
       valueOf.push(value);
@@ -640,22 +737,24 @@ export async function readTable(file, { delimiter, hasHeader }) {
   const code = delimiter.charCodeAt(0);
   const fields = createFields();
   const rows = [], lines = [];
-  let header = null;
+  let headerFields = null;
   let nColumns = -1;
   await readLines(file, (bytes, start, end, line) => {
     if (start === end) return;
     splitRecord(bytes, start, end, code, fields);
-    if (nColumns < 0) nColumns = fields.count;
-    else if (fields.count !== nColumns) {
-      throw new ParseError(name, line, `this line has ${fields.count} fields, but the first line has ${nColumns}.`,
+    const row = Array.from({ length: fields.count }, (_, f) => fieldText(bytes, fields, f));
+    if (hasHeader && headerFields === null) { headerFields = row; return; }
+    // The header may have one name fewer than the lines have fields (R's write.table: see columnNames).
+    const expected = nColumns >= 0 ? nColumns : headerFields ? headerFields.length : fields.count;
+    if (nColumns < 0 && headerFields && fields.count === headerFields.length + 1) nColumns = fields.count;
+    else if (fields.count !== expected) {
+      throw new ParseError(name, line, `this line has ${fields.count} fields, but the first line has ${headerFields ? headerFields.length : expected}.`,
         'Look at that line for a missing or extra delimiter, or a double quote that is never closed.');
-    }
-    const row = Array.from({ length: nColumns }, (_, f) => fieldText(bytes, fields, f));
-    if (hasHeader && header === null) { header = row; return; }
+    } else nColumns = fields.count;
     rows.push(row);
     lines.push(line);
   }, { quoted: true });
-  if (nColumns < 0) throw new ParseError(name, null, 'the file is empty.', 'Choose a CSV or TSV file with a header line and one line per cell.');
-  if (!header) header = Array.from({ length: nColumns }, (_, c) => `Column ${c + 1}`);
-  return { header, rows, lines };
+  if (nColumns < 0 && headerFields === null) throw new ParseError(name, null, 'the file is empty.', 'Choose a CSV or TSV file with a header line and one line per cell.');
+  if (nColumns < 0) nColumns = headerFields.length;            // a header and no lines
+  return { header: columnNames(headerFields, nColumns), rows, lines };
 }

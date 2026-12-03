@@ -228,6 +228,9 @@ export async function ingest(files, plan = null, options = {}, hooks = {}) {
     const loaded = found.kind === '10x' ? await read10x(found, context) : await readTable(found.table, plan, context);
     await context.alive();
     const reduced = loaded.counts ? await countsToPca(loaded, context) : await numericToScores(loaded, context);
+    if (!reduced.scores.some((value) => value !== 0)) {
+      throw new Error('Every cell has the same values: there is nothing to tell the cells apart, so no picture can be drawn. Check that the right columns are marked as features.');
+    }
     const labelColumns = await buildLabels(loaded, reduced, context);
 
     if (context.fallbacks.length > 0) {
@@ -276,6 +279,7 @@ function chooseCells(n, labels, context) {
   if (n <= cap) return null;
   const strata = context.settings.cluster ? null : strataOf(labels, context.settings);   // clustering comes later: nothing to stratify by yet
   const kept = subsample(n, cap, { seed, strataCodes: strata ? strata.codes : null });
+  context.subsampledFrom = n;
   const described = describeSubsample(n, kept.length, {
     seed, stratifiedBy: strata ? strata.name : null, categories: strata ? countCategories(strata.codes) : null,
   });
@@ -413,7 +417,7 @@ async function countsToPca(loaded, context) {
   const removedCells = loaded.counts.nRows - qc.counts.nRows;
   const removedGenes = loaded.counts.nCols - qc.counts.nCols;
   if (qc.counts.nRows < MIN_CELLS) {
-    throw new Error(`Only ${count(qc.counts.nRows)} of ${count(loaded.counts.nRows)} cells have at least ${count(minGenes)} genes with a count above 0, and this page needs at least ${MIN_CELLS} cells. If this is not a table of raw counts, the orientation or the column roles in the preview may be wrong.`);
+    throw new Error(`Only ${count(qc.counts.nRows)} of ${count(loaded.counts.nRows)} cells have at least ${count(minGenes)} genes with a count above 0, and this page needs at least ${MIN_CELLS} cells.${context.subsampledFrom ? ` These ${count(loaded.counts.nRows)} were sampled from ${count(context.subsampledFrom)}: keeping more cells (step 04) may leave enough.` : ''} If this is not a table of raw counts, the orientation or the column roles in the preview may be wrong.`);
   }
   if (qc.counts.nCols < 2) throw new Error(`Only ${qc.counts.nCols} genes are found in at least ${settings.minCellsPerGene} cells: there is nothing to reduce.`);
   const lowered = minGenes < 200 && settings.minGenesPerCell === null ? ` (the usual 200, lowered because the data has only ${count(loaded.counts.nCols)} genes)` : '';
