@@ -936,6 +936,58 @@ a {
   :root { --sidebar-width: 320px; }
 }
 
+/* From 1024px: three columns, the plot in the middle. The plot's column is
+   half of what the panel has (less the two gaps), or the plot's full size
+   if that is less (a short window), and the two side columns share the rest
+   equally, so the plot is always centered. The controls are on the left,
+   what the run shows (its progress and the cell types) on the right.
+   --plot-left is where the plot's column starts: the toolbar buttons are
+   placed with it. */
+@media (min-width: 1024px) {
+  .layout {
+    --plot-column: min(
+      calc(var(--plot-size) + 2 * var(--card-padding) + 2 * var(--border-width)),
+      calc((100cqw - 2 * var(--layout-gap)) / 2)
+    );
+    --side-column: calc((100cqw - 2 * var(--layout-gap) - var(--plot-column)) / 2);
+    --plot-left: calc(var(--side-column) + var(--layout-gap));
+    grid-template-columns: var(--side-column) var(--plot-column) var(--side-column);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "controls plot status"
+      "controls plot legend";
+    align-items: start;
+  }
+
+  /* In a side column the progress strip is one column: the chart goes under
+     the numbers. */
+  .layout .status-panel,
+  .layout .status-panel:has(.kl-chart.is-hidden) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas:
+      "label"
+      "state"
+      "readouts"
+      "note"
+      "chart";
+  }
+
+  /* The legend's title is longer when the plot is colored by neighbor
+     preservation ("Neighbors kept (mean 0.123)") and can wrap in a side
+     column. Two lines are kept for it either way, the text at the bottom,
+     so that the panel keeps its height and the page does not move. */
+  .layout .legend-title {
+    display: flex;
+    align-items: flex-end;
+    min-height: 2lh;
+  }
+
+  .layout .button-row {
+    left: calc(var(--plot-left) + var(--plot-column) - var(--border-width) - var(--card-padding) - var(--toolbar-buttons-width));
+  }
+}
+
 .status-panel   { grid-area: status; }
 .plot-panel     { grid-area: plot; }
 .controls-panel { grid-area: controls; }
