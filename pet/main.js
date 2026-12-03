@@ -31,6 +31,8 @@ import { createClaude } from './lib/claude.js';
 import { createKeystore } from './lib/keystore.js';
 import { VOICE, KEY_WINDOW, pick, isGoAway } from './lib/voice.js';
 import { createLoginItem } from './lib/loginItem.js';
+import { createUrlLauncher, URL_SCHEME } from './lib/urlLauncher.js';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -65,7 +67,12 @@ const state = {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => { if (away) comeBack(); });
+  // Also how the Wake Ellie button reaches a running Ellie when it starts her
+  // through the ellie:// launcher (lib/urlLauncher.js).
+  app.on('second-instance', () => wake());
+  // Packaged: macOS hands ellie:// links to this app directly.
+  app.on('open-url', (event) => { event.preventDefault(); if (app.isReady()) wake(); });
+  if (app.isPackaged) app.setAsDefaultProtocolClient(URL_SCHEME);
 }
 
 app.whenReady().then(() => {
@@ -89,6 +96,12 @@ app.whenReady().then(() => {
     console.error('Start at login could not be set up:', err);
   }
 
+  // The ellie:// link the visualizer's Wake Ellie button opens. Built in the
+  // background; a failure only means the button cannot start her.
+  createUrlLauncher({ app, fs, homeDir: os.homedir(), execPath: process.execPath, platform: process.platform, run: runCommand })
+    .ensure()
+    .catch((err) => console.error('The ellie:// launcher could not be set up:', err));
+
   createPetWindow();
   createTray(configFile);
   startBridge({
@@ -101,6 +114,7 @@ app.whenReady().then(() => {
     },
     onDisconnect: () => { state.siteConnected = false; refreshTray(); },
     onStats,
+    onWake: wake,
   });
   setInterval(pollChrome, config.chromePollMs);
   watchFolder(path.join(os.homedir(), config.downloadsFolder), onDownload);
@@ -324,6 +338,21 @@ function goAway({ quiet = false } = {}) {
   away = true;
   refreshTray();
   setTimeout(() => petWindow?.webContents.send('pet:leave'), 1800);
+}
+
+// The Wake Ellie button, or a second start: walk back in if she left,
+// otherwise a little hello so you can see it worked.
+function wake() {
+  if (away) { comeBack(); return; }
+  petWindow?.showInactive();
+  say({ say: pick(VOICE.here), mood: 'happy' });
+}
+
+// One command for lib/urlLauncher.js, with no shell in between.
+function runCommand(file, args) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, (err, stdout, stderr) => (err ? reject(new Error(`${path.basename(file)}: ${stderr || err.message}`)) : resolve(stdout)));
+  });
 }
 
 function comeBack() {

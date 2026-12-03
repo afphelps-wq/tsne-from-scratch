@@ -85,6 +85,25 @@ turning it off stays off. It takes effect at your next login, not right away.
 To turn it off: untick the menu item, or delete the plist. Only one Ellie runs
 at a time; starting a second one just brings the first back.
 
+## The Ellie button on the site
+
+The visualizer's top bar has a **🐘 Ellie** button.
+
+- Ellie already running and connected: she walks back in (if you sent her
+  away) or says hi.
+- Ellie installed but not running: the button opens `ellie://wake`. Chrome
+  asks once, "Open Ellie Launcher?" (tick "Always allow"), and she starts.
+  The page connects to her as soon as she is up.
+- Not installed: after 15 s the button says so and links here. That browser
+  is not left trying to reach her.
+
+How `ellie://` works when you run from the repository: on start, Ellie builds
+`~/Applications/Ellie Launcher.app`, a tiny AppleScript app that runs this
+folder's Electron with this folder, and registers it for `ellie://`. If Ellie
+is already running, the second copy quits and the first one comes forward.
+The launcher is rebuilt only if it's missing or the repo moved. Delete it to
+remove the link; the next `npm start` makes it again.
+
 ## What it can see, and where things go
 
 | What | How | Where it goes |

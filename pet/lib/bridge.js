@@ -4,7 +4,8 @@
 // accepts a connection only from the origins in config.allowedOrigins, so
 // another web page open in Chrome cannot talk to the pet either.
 //
-// Messages from the site are JSON: { type: 'stats', reason, snapshot }.
+// Messages from the site are JSON: { type: 'stats', reason, snapshot }, or
+// { type: 'wake' } from the Wake Ellie button when she is already connected.
 // The pet can send { type: 'hello' } back; nothing else for now.
 
 import { WebSocketServer } from 'ws';
@@ -13,7 +14,7 @@ import { originAllowed } from './origin.js';
 // Largest message accepted: a snapshot is a few KB; a megabyte is plenty.
 const MAX_PAYLOAD = 1024 * 1024;
 
-export function startBridge({ port, allowedOrigins, onStats, onConnect, onDisconnect, log = console }) {
+export function startBridge({ port, allowedOrigins, onStats, onWake, onConnect, onDisconnect, log = console }) {
   const server = new WebSocketServer({
     host: '127.0.0.1',
     port,
@@ -37,6 +38,7 @@ export function startBridge({ port, allowedOrigins, onStats, onConnect, onDiscon
       if (message?.type === 'stats' && message.snapshot && typeof message.snapshot === 'object') {
         onStats(message.snapshot, String(message.reason ?? ''));
       }
+      if (message?.type === 'wake') onWake?.();
     });
     socket.on('close', () => onDisconnect?.(origin));
   });

@@ -58,6 +58,12 @@ export const VOICE = {
     'say less. *walks into the void*',
     'fine. i have snacks to attend to anyway. menu bar 🐘 to call me back.',
   ],
+  // The Wake Ellie button, while she is already on screen.
+  here: [
+    'i\'m right here. bottom of the screen. the gray one.',
+    'present. was just vibing.',
+    'yep, awake. what are we looking at.',
+  ],
   // Called back from the menu bar.
   back: [
     'i\'m back. did you miss me. don\'t answer that.',

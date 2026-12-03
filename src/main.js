@@ -75,7 +75,7 @@ import {
 } from './limits.js';
 import { createCompare, preservationColors, readRamp, panelState, runSummary } from './compare.js';
 import { coloringOf, keptText, preservationTitle } from './coloring.js';
-import { createPetBridge, petWanted, summarize } from './petBridge.js';
+import { createPetBridge, petWanted, summarize, wakeEllie, PET_HELP_URL } from './petBridge.js';
 
 /**********************************************
  *                 Settings                   *
@@ -263,6 +263,7 @@ async function init() {
   let storage = null;
   try { storage = window.localStorage; } catch { /* blocked */ }
   pet = createPetBridge(petSnapshot, petWanted(window.location, storage) ? {} : { enabled: false });
+  setUpEllieButton(storage);
   compare = createCompare({
     view: dom.compareView,
     grid: dom.compareGrid,
@@ -502,6 +503,43 @@ function refreshCompare() {
   compare.show({ cellColors, entries });
   dom.compareRunAll.disabled = !currentDataset || !entries.some((entry) => entry.kind === 'notRun');
   dom.compareSummary.textContent = currentDataset ? runSummary(entries.map((entry) => entry.kind)) : '';
+}
+
+// The Wake Ellie button in the top bar (src/petBridge.js wakeEllie): starts
+// Ellie through ellie://wake if she is installed, or walks her back in if she
+// is already connected, and says which happened under the button.
+function setUpEllieButton(storage) {
+  const button = document.querySelector('.ellie-button');
+  const status = document.querySelector('.ellie-status');
+  if (!button || !status) return;
+  let hideTimer = null;
+  const show = (build, ms) => {
+    clearTimeout(hideTimer);
+    status.replaceChildren(...build);
+    status.hidden = false;
+    if (ms) hideTimer = setTimeout(() => { status.hidden = true; }, ms);
+  };
+  button.addEventListener('click', async () => {
+    if (button.getAttribute('aria-busy') === 'true') return;
+    button.setAttribute('aria-busy', 'true');
+    show(['Waking Ellie…'], 0);
+    const outcome = await wakeEllie({
+      bridge: pet,
+      storage,
+      openUrl: (url) => { window.location.href = url; },   // an external app link: the page stays put
+    });
+    button.removeAttribute('aria-busy');
+    if (outcome === 'missing') {
+      const link = document.createElement('a');
+      link.href = PET_HELP_URL;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'How to get her';
+      show(['Ellie didn\'t answer. She\'s a Mac app you install first. ', link], 12000);
+    } else {
+      show(['Ellie\'s here. Look at the bottom of your screen.'], 4000);
+    }
+  });
 }
 
 // What Ellie (the elephant pet) is told (src/petBridge.js): the dataset, the algorithm tab
