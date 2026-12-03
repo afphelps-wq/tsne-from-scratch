@@ -107,6 +107,19 @@ Used only by the Node tests, never by the page.
 
 The reference run is `TSNE(n_components=2, perplexity=30, init='pca', method='exact', random_state=0, learning_rate='auto')`. Use `method='exact'` because `tsne.js` is exact t-SNE; scikit-learn's default Barnes-Hut approximation would not be a fair comparison.
 
+## `reference_3d.json`: answer keys for the 3D pictures
+
+Written by `prep/make_3d_reference.py` from `pca50.bin` and the 600 cells listed in `test_reference.json`. Used only by the Node tests.
+
+| Field | Meaning |
+| --- | --- |
+| `k` | Neighborhood size of the trustworthiness scores (10) |
+| `tsne.settings` | `TSNE(n_components=3, perplexity=30, init='pca', method='exact', random_state=0, learning_rate='auto')`, and the scikit-learn version |
+| `tsne.kl` | scikit-learn's final KL divergence |
+| `tsne.trustworthiness` | `trustworthiness(X[indices], embedding, n_neighbors=10)` |
+
+`test/tsneND.test.js` checks that `src/tsneND.js` in 3D, started from PCA, reaches a trustworthiness within 0.02 of scikit-learn's. The pictures themselves are not compared: different optimizers reach different, equally good layouts.
+
 ## Checks the prep script must pass
 
 - `pca50.bin` is exactly 527,600 bytes, and its first three floats match `X[0, :3]` in Python.
