@@ -19,10 +19,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { loadConfig, writeDefaultConfig } from './lib/config.js';
+import { loadConfig, writeDefaultConfig, saveConfigValue } from './lib/config.js';
 import { startBridge } from './lib/bridge.js';
 import { activeTab, readPage } from './lib/chrome.js';
-import { watchFolder } from './lib/downloads.js';
+import { watchFolder, listDownloads } from './lib/downloads.js';
 import { assess } from './lib/files.js';
 import { isScienceUrl, isSiteUrl, findAccessions, geoUrl } from './lib/page.js';
 import { askPrompt, pagePrompt, runPrompt, chatMessages } from './lib/prompts.js';
@@ -48,6 +48,9 @@ const chatHistory = [];     // the last few chat turns, for context
 let claude = null;
 let keystore;
 let budget;
+let bridge = null;          // the visualizer's WebSocket (lib/bridge.js)
+let downloadsWatcher = null; // lib/downloads.js watchFolder, while seeDownloads is on
+let configPath = null;
 let loginItem = null;      // Start at login (lib/loginItem.js)
 
 // What the pet knows right now.
@@ -79,6 +82,7 @@ app.whenReady().then(() => {
   if (process.platform === 'darwin') app.dock.hide();     // a pet, not an app with a Dock icon
   const userData = app.getPath('userData');
   const configFile = path.join(userData, 'pet-config.json');
+  configPath = configFile;
   writeDefaultConfig(configFile);
   config = loadConfig(configFile);
   keystore = createKeystore(path.join(userData, 'anthropic-key.bin'));
@@ -104,7 +108,7 @@ app.whenReady().then(() => {
 
   createPetWindow();
   createTray(configFile);
-  startBridge({
+  bridge = startBridge({
     port: config.port,
     allowedOrigins: config.allowedOrigins,
     onConnect: () => {
@@ -115,9 +119,11 @@ app.whenReady().then(() => {
     onDisconnect: () => { state.siteConnected = false; refreshTray(); },
     onStats,
     onWake: wake,
+    onSet: (key, value) => { if (key === 'seeDownloads') setSeeDownloads(value); },
+    getSettings: ellieSettings,
   });
   setInterval(pollChrome, config.chromePollMs);
-  watchFolder(path.join(os.homedir(), config.downloadsFolder), onDownload);
+  if (config.seeDownloads) startWatchingDownloads();
 
   if (!claude) setTimeout(() => say({ say: pick(VOICE.noKey), mood: 'curious' }), 1500);
 });
@@ -193,6 +199,7 @@ function refreshTray() {
     { label: 'Open visualizer', click: openSite },
     { label: paused ? 'Resume watching' : 'Pause watching', click: () => { paused = !paused; refreshTray(); say({ say: pick(paused ? VOICE.paused : VOICE.resumed), mood: 'curious' }); } },
     { type: 'separator' },
+    { label: 'See Downloads', type: 'checkbox', checked: Boolean(config?.seeDownloads), click: (item) => setSeeDownloads(item.checked) },
     { label: 'Start at login', type: 'checkbox', checked: loginItemOn(), click: (item) => toggleLoginItem(item.checked) },
     { label: 'Set API key…', click: openKeyWindow },
     { label: 'Open settings file', click: () => shell.openPath(tray.configFile) },
@@ -317,7 +324,7 @@ async function chat(text) {
   if (!claude) { say({ say: pick(VOICE.noKeyChat), mood: 'concerned' }); return; }
   petWindow?.webContents.send('pet:thinking');
   const page = state.tab && isScienceUrl(state.tab.url, config.scienceHosts) ? state.tab : null;
-  const messages = chatMessages(chatHistory, text, state.stats, page);
+  const messages = chatMessages(chatHistory, text, state.stats, page, config.seeDownloads ? listDownloads(downloadsDir()) : null);
   const answer = await claude.ask(messages, { urgent: true });
   refreshTray();
   if (!answer) {
@@ -394,12 +401,43 @@ function datasetActions(answer) {
 }
 
 function onDownload(name, folder) {
-  if (paused) return;
+  if (paused || !config.seeDownloads) return;
   const verdict = assess(name, folder);
   if (!verdict) return;
   const actions = [{ label: 'Show in Finder', kind: 'reveal', name }];
   if (verdict.ready) actions.push({ label: 'Open visualizer', kind: 'open-site' });
   say({ say: verdict.note, mood: verdict.ready ? 'happy' : 'curious', actions });
+}
+
+function downloadsDir() {
+  return path.join(os.homedir(), config.downloadsFolder);
+}
+
+function startWatchingDownloads() {
+  if (!downloadsWatcher) downloadsWatcher = watchFolder(downloadsDir(), onDownload);
+}
+
+// What the site's Ellie popover shows: the switch, and whether macOS lets her
+// into the folder (listing it is also what makes macOS ask the first time).
+function ellieSettings() {
+  const on = Boolean(config.seeDownloads);
+  const found = on ? listDownloads(downloadsDir(), { limit: 0 }) : null;
+  return {
+    seeDownloads: on,
+    downloads: found ? { access: found.access, total: found.total ?? null } : null,
+  };
+}
+
+// The Downloads switch, from the 🐘 menu or the site. Saved in pet-config.json.
+function setSeeDownloads(on) {
+  config.seeDownloads = Boolean(on);
+  try { saveConfigValue(configPath, 'seeDownloads', config.seeDownloads); } catch (err) { console.error('Could not save seeDownloads:', err); }
+  if (config.seeDownloads) startWatchingDownloads();
+  else { downloadsWatcher?.close(); downloadsWatcher = null; }
+  refreshTray();
+  bridge?.send({ type: 'settings', settings: ellieSettings() });
+  const access = config.seeDownloads ? ellieSettings().downloads?.access : null;
+  say({ say: !config.seeDownloads ? pick(VOICE.downloadsOff) : access === 'ok' ? pick(VOICE.downloadsOn) : VOICE.downloadsDenied, mood: access && access !== 'ok' ? 'concerned' : 'curious' });
 }
 
 process.on('unhandledRejection', (error) => console.warn('Unhandled:', error));

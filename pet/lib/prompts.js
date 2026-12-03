@@ -50,8 +50,38 @@ How to talk (your personality):
 - If she asks you to go away, hide, shut up or leave her alone, set leave to true and say a short, unbothered goodbye. Otherwise leave is false.
 - Address her as Anabella only now and then, not every time.
 - If a run is still going, say nothing about final quality yet.
+- In a chat you are told what is in her Downloads folder (names, sizes, ages; never the contents), or that you cannot see it and why. Use it when she asks about her files or which download to load; if you cannot see it, say how to turn it on in one sentence.
 - If there is nothing worth saying, set worth_saying to false.
 - When given a web page: say whether it has single-cell or other cells-by-features data that would make a good picture in the visualizer, and if the page names an accession, put the best one in dataset. Never invent an accession that is not on the page. If the page is not about such data, set worth_saying to false.`;
+
+// What Ellie knows about the Downloads folder (lib/downloads.js listDownloads),
+// as text for the chat. null means she has been switched off from it.
+export function describeDownloads(d, now = Date.now()) {
+  const how = 'She can turn it on from the Ellie button on the visualizer, or the elephant menu > See Downloads.';
+  if (!d) return `Her Downloads folder: switched off, so you cannot see it. ${how}`;
+  if (d.access === 'denied') return 'Her Downloads folder: macOS has not let you in. Tell her: System Settings > Privacy & Security > Files and Folders > Electron > Downloads, then restart you.';
+  if (d.access === 'missing') return 'Her Downloads folder: it does not exist at the configured path.';
+  if (!d.files.length) return 'Her Downloads folder: empty.';
+  const lines = d.files.map((f) => `- ${f.name}${f.size === null ? '' : ` (${humanSize(f.size)})`}, ${age(now - f.modified)}`);
+  const more = d.total > d.files.length ? `, newest ${d.files.length} shown` : '';
+  return `Her Downloads folder (${d.total} items${more}; names, sizes and ages only, you cannot open files):\n${lines.join('\n')}`;
+}
+
+function humanSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = bytes / 1024, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+function age(ms) {
+  const min = Math.max(0, Math.round(ms / 60000));
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `${h} h ago`;
+  return `${Math.round(h / 24)} days ago`;
+}
 
 // A visualizer snapshot (src/petBridge.js in the site) as text for the prompt.
 // The arrays of positions never reach here; the snapshot only has summaries.
@@ -110,8 +140,9 @@ export function pagePrompt(page, maxChars = 40000) {
 // She typed something to Ellie. `history` is the conversation so far as
 // [{ role, content }] (Ellie's turns are her earlier JSON answers); the
 // latest message gets what Ellie can see right now.
-export function chatMessages(history, text, stats, page) {
+export function chatMessages(history, text, stats, page, downloads = null) {
   let context = `What you can see right now.\nThe visualizer:\n${describeStats(stats)}`;
   if (page) context += `\nHer Chrome tab: "${page.title}" (${page.url}).`;
+  context += `\n${describeDownloads(downloads)}`;
   return [...history, { role: 'user', content: `${context}\n\nShe says: ${text}` }];
 }

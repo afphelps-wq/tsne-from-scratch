@@ -157,7 +157,7 @@ export function petWanted(location, storage) {
   }
 }
 
-// createPetBridge(getSnapshot) -> { notify(reason), isOpen(), enable(), disable(), retryNow(), wake() }
+// createPetBridge(getSnapshot) -> { notify(reason), isOpen(), enable(), disable(), retryNow(), wake(), set(key, value) }
 // What it is for: keeping the pet up to date. Call notify() whenever the
 //   page changes; it sends getSnapshot() if the pet is connected. 'frame'
 //   notifications (many per second during a run) are sent at most every 3 s;
@@ -168,6 +168,9 @@ export function petWanted(location, storage) {
 //   disable() stops the retries again if she never answered.
 // retryNow() tries at once instead of waiting out the backoff, for when we
 //   know Ellie is starting. wake() asks a connected Ellie to walk back in.
+// set(key, value) changes one of Ellie's switches (pet/lib/bridge.js SETTABLE);
+//   she answers with { type: 'settings', settings }, which goes to
+//   onSettings, as it does on every connect. onClose(): she went away.
 export function createPetBridge(getSnapshot, {
   url = `ws://127.0.0.1:${PET_PORT}`,
   WebSocketImpl = globalThis.WebSocket,
@@ -175,6 +178,8 @@ export function createPetBridge(getSnapshot, {
   now = () => Date.now(),
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id),
+  onSettings = () => {},
+  onClose = () => {},
 } = {}) {
   let on = enabled;
   let socket = null;
@@ -192,7 +197,13 @@ export function createPetBridge(getSnapshot, {
       return;   // a browser that refuses outright: no pet for this page
     }
     socket.onopen = () => { open = true; retryMs = 2000; send('hello'); };
+    socket.onmessage = (event) => {
+      let message;
+      try { message = JSON.parse(event.data); } catch { return; }
+      if (message && message.type === 'settings' && message.settings && typeof message.settings === 'object') onSettings(message.settings);
+    };
     socket.onclose = () => {
+      if (open) onClose();
       open = false;
       socket = null;
       if (retryTimer !== null) clearTimer(retryTimer);
@@ -242,6 +253,10 @@ export function createPetBridge(getSnapshot, {
       if (!open || !socket) return false;
       try { socket.send(JSON.stringify({ type: 'wake' })); return true; } catch { return false; }
     },
+    set(key, value) {
+      if (!open || !socket) return false;
+      try { socket.send(JSON.stringify({ type: 'set', key, value })); return true; } catch { return false; }
+    },
   };
 }
 
@@ -251,6 +266,18 @@ export const PET_LAUNCH_URL = 'ellie://wake';
 
 // Where someone without Ellie finds out how to get her.
 export const PET_HELP_URL = 'https://github.com/afphelps-wq/tsne-from-scratch/tree/main/pet#readme';
+
+// downloadsText(settings) -> the line under the Downloads switch.
+// settings = what Ellie last sent ({ seeDownloads, downloads: { access, total } }).
+export function downloadsText(settings) {
+  if (!settings || !settings.seeDownloads) return 'Off. She won\'t look at the folder.';
+  const d = settings.downloads;
+  if (!d) return 'On.';
+  if (d.access === 'denied') return 'On, but macOS hasn\'t let her in. System Settings › Privacy & Security › Files and Folders › Electron › Downloads, then restart Ellie.';
+  if (d.access === 'missing') return 'On, but the folder in her settings doesn\'t exist.';
+  const n = d.total ?? 0;
+  return `On. She can see ${n.toLocaleString('en-US')} item${n === 1 ? '' : 's'}: names, sizes and dates, never what's inside.`;
+}
 
 // wakeEllie({ bridge, storage, openUrl }) -> Promise<'woken' | 'launched' | 'missing'>
 // What it is for: the Wake Ellie button.

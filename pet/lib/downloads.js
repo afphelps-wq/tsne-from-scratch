@@ -32,6 +32,33 @@ export function watchFolder(dir, onFile, { settleMs = 2500, log = console } = {}
   return { close: () => { watcher.close(); for (const t of pending.values()) clearTimeout(t); } };
 }
 
+// listDownloads(dir, { limit }) -> what Ellie can tell you about the folder
+//   { access: 'ok', total, files: [{ name, size, modified }] }  newest first, at most `limit`
+//   { access: 'denied' }   macOS has not allowed this app into the folder
+//   { access: 'missing' }  no such folder
+// Names, sizes and dates only; no file is opened. Hidden files (.DS_Store,
+// .localized) are left out.
+export function listDownloads(dir, { limit = 40, fsImpl = fs } = {}) {
+  let entries;
+  try {
+    entries = fsImpl.readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return { access: 'missing' };
+    return { access: 'denied' };                     // EPERM / EACCES: Privacy & Security says no
+  }
+  const files = [];
+  for (const e of entries) {
+    if (e.name.startsWith('.')) continue;
+    let stat;
+    try { stat = fsImpl.statSync(path.join(dir, e.name)); } catch { continue; }
+    const isDir = stat.isDirectory();
+    if (!isDir && !stat.isFile()) continue;
+    files.push({ name: isDir ? `${e.name}/` : e.name, size: isDir ? null : stat.size, modified: stat.mtimeMs });
+  }
+  files.sort((a, b) => b.modified - a.modified);
+  return { access: 'ok', total: files.length, files: files.slice(0, limit) };
+}
+
 function safeList(dir) {
   try {
     return fs.readdirSync(dir, { withFileTypes: true })

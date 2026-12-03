@@ -58,6 +58,16 @@ export const VOICE = {
     'say less. *walks into the void*',
     'fine. i have snacks to attend to anyway. menu bar 🐘 to call me back.',
   ],
+  // The See Downloads switch.
+  downloadsOn: [
+    'ok, i can see your downloads now. names only. i\'m not opening anything, i have no hands.',
+    'downloads folder: visible. very curious about that one zip from march.',
+  ],
+  downloadsOff: [
+    'downloads folder un-seen. i\'ve forgotten everything. elephants never forget, so this is a big deal.',
+    'ok, eyes off your downloads.',
+  ],
+  downloadsDenied: 'macOS won\'t let me into downloads. system settings > privacy & security > files and folders > electron > downloads, then restart me.',
   // The Wake Ellie button, while she is already on screen.
   here: [
     'i\'m right here. bottom of the screen. the gray one.',

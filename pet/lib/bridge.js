@@ -6,7 +6,12 @@
 //
 // Messages from the site are JSON: { type: 'stats', reason, snapshot }, or
 // { type: 'wake' } from the Wake Ellie button when she is already connected.
-// The pet can send { type: 'hello' } back; nothing else for now.
+// { type: 'set', key, value } changes one of the switches in SETTABLE.
+// The pet sends { type: 'hello' }, and { type: 'settings', settings } on
+// connect and whenever a switch or what it found changes (send()).
+
+// What the page may change, and the type each value must have.
+export const SETTABLE = { seeDownloads: 'boolean' };
 
 import { WebSocketServer } from 'ws';
 import { originAllowed } from './origin.js';
@@ -14,7 +19,7 @@ import { originAllowed } from './origin.js';
 // Largest message accepted: a snapshot is a few KB; a megabyte is plenty.
 const MAX_PAYLOAD = 1024 * 1024;
 
-export function startBridge({ port, allowedOrigins, onStats, onWake, onConnect, onDisconnect, log = console }) {
+export function startBridge({ port, allowedOrigins, onStats, onWake, onSet, getSettings, onConnect, onDisconnect, log = console }) {
   const server = new WebSocketServer({
     host: '127.0.0.1',
     port,
@@ -31,7 +36,8 @@ export function startBridge({ port, allowedOrigins, onStats, onWake, onConnect, 
   server.on('connection', (socket, request) => {
     const origin = request.headers.origin;
     onConnect?.(origin);
-    socket.send(JSON.stringify({ type: 'hello', pet: 'elephant', version: 1 }));
+    socket.send(JSON.stringify({ type: 'hello', pet: 'elephant', version: 2 }));
+    if (getSettings) socket.send(JSON.stringify({ type: 'settings', settings: getSettings() }));
     socket.on('message', (raw) => {
       let message;
       try { message = JSON.parse(raw.toString()); } catch { return; }
@@ -39,9 +45,18 @@ export function startBridge({ port, allowedOrigins, onStats, onWake, onConnect, 
         onStats(message.snapshot, String(message.reason ?? ''));
       }
       if (message?.type === 'wake') onWake?.();
+      if (message?.type === 'set' && Object.hasOwn(SETTABLE, message.key) && typeof message.value === SETTABLE[message.key]) {
+        onSet?.(message.key, message.value);
+      }
     });
     socket.on('close', () => onDisconnect?.(origin));
   });
 
-  return { close: () => server.close(), clients: () => server.clients.size };
+  // send(message): to every connected page.
+  function send(message) {
+    const text = JSON.stringify(message);
+    for (const client of server.clients) if (client.readyState === 1) client.send(text);
+  }
+
+  return { close: () => server.close(), clients: () => server.clients.size, send };
 }
