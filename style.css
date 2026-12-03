@@ -952,6 +952,16 @@ a {
       "chart";
   }
 
+  /* The legend's title is longer when the plot is colored by neighbor
+     preservation ("Neighbors kept (mean 0.123)") and can wrap in a side
+     column. Two lines are kept for it either way, the text at the bottom,
+     so that the panel keeps its height and the page does not move. */
+  .layout .legend-title {
+    display: flex;
+    align-items: flex-end;
+    min-height: 2lh;
+  }
+
   .layout .button-row {
     left: calc(var(--plot-left) + var(--plot-column) - var(--border-width) - var(--card-padding) - var(--toolbar-buttons-width));
   }
