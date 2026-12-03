@@ -85,6 +85,17 @@ turning it off stays off. It takes effect at your next login, not right away.
 To turn it off: untick the menu item, or delete the plist. Only one Ellie runs
 at a time; starting a second one just brings the first back.
 
+## Moving her
+
+Drag Ellie anywhere: along the bottom, or up the screen. When you let go she
+stays there (standing, sitting, dozing) instead of walking off, and she's
+still there after a restart. A plain click still opens the chat.
+🐘 > **Ellie: walk around again** puts her back on the bottom of the screen.
+Where she is lives in `ellie-place.json` next to `pet-config.json`.
+
+A reply longer than her bubble scrolls inside it; a fade at the bottom means
+there's more.
+
 ## The Ellie button on the site
 
 The visualizer's top bar has a **🐘 Ellie** button.

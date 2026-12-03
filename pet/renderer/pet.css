@@ -15,9 +15,13 @@ html, body {
   left: 0;
   width: 170px;
   height: 131px;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
   will-change: transform;
 }
+/* Being carried: a small tilt, as if held by the scruff. */
+.elephant.held { cursor: grabbing; }
+.elephant.held svg { rotate: -7deg; }
 .elephant svg { display: block; overflow: visible; transform-origin: 85px 131px; }
 .elephant.facing-left svg { transform: scaleX(-1); }
 .elephant.facing-left svg text { transform-box: fill-box; transform-origin: center; transform: scaleX(-1); }
@@ -91,6 +95,11 @@ html, body {
   position: absolute;
   bottom: 146px;
   left: 0;
+  /* Never taller than the room above her in the window: long replies scroll
+     inside .bubble-text instead of spilling out of the bubble. */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 156px);
   max-width: 320px;
   min-width: 140px;
   box-sizing: border-box;
@@ -119,7 +128,21 @@ html, body {
 .bubble.mood-concerned::after { border-color: #b4532a; }
 .bubble.mood-curious { border-color: #2f5fb3; }
 .bubble.mood-curious::after { border-color: #2f5fb3; }
-.bubble-text { margin: 0; white-space: pre-wrap; }
+.bubble-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;                 /* long file names and URLs break instead of running out */
+  overflow-y: auto;
+  min-height: 1.4em;
+  flex: 0 1 auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.bubble-actions, .chat { flex: none; }
+.bubble-text.has-more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
 .bubble-text.thinking { letter-spacing: 3px; color: #777; }
 .bubble-close {
   position: absolute; top: 4px; right: 6px;

@@ -8,6 +8,10 @@
 //   sleep     after five quiet minutes, curls up until something happens
 //   leaving   told to go away: walks off the screen, then the window hides
 //   entering  called back from the menu bar: walks in from the left
+//   parked    dragged somewhere and let go: stays put, standing, sitting or
+//             dozing, until "Ellie: walk around again" in the menu bar
+// Dragging her (more than a few pixels) moves her; a plain click still opens
+// the chat. While held she dangles a little (pose stand, class held).
 // Whenever the bubble is open or the mouse is on it, it stands and listens
 // (sits while thinking, trumpets for a moment on a happy answer).
 
@@ -38,15 +42,27 @@ let bubbleOpen = false;
 let chatOpen = false;
 let hideTimer = null;
 let last = performance.now();
+let parked = false;                    // left where she was dragged to
+let parkedX = 120;                     // where she walks back to after "come back"
+let drag = null;                       // { id, sx, sy, x0, moved } while the mouse button is down on her
+let suppressClick = false;             // the click that ends a drag is not a "talk to me"
+
 
 const HELLOS = ['hm?', 'oh. hi.', 'sup', 'yeah?', 'you rang?', 'i\'m listening (sort of)'];
 
-window.pet.onConfig((config) => { if (config.walkSpeed > 0) speed = config.walkSpeed; });
+window.pet.onConfig((config) => {
+  if (config.walkSpeed > 0) speed = config.walkSpeed;
+  if (config.place && config.place.parked) {
+    parked = true;
+    mode = 'parked';
+    if (Number.isFinite(config.place.x)) x = parkedX = clamp(config.place.x);
+  }
+});
 
 function wake() {
   lastActivity = performance.now();
   if (mode === 'sleep' || mode === 'peek' || mode === 'toEdge') {
-    mode = 'walk';
+    mode = parked ? 'parked' : 'walk';
     x = clamp(x);
   }
 }
@@ -75,14 +91,17 @@ function frame(now) {
     }
   } else if (mode === 'entering') {
     x += speed * 2 * dt;
-    if (x >= 120) mode = 'walk';
+    const target = parked ? clamp(parkedX) : 120;
+    if (x >= target) { x = target; mode = parked ? 'parked' : 'walk'; }
+  } else if (drag && drag.moved) {
+    pose = 'stand';                                      // carried: no walking, a little dangle (pet.css .held)
   } else if (hovering || bubbleOpen) {
     pose = now < trumpetUntil ? 'trumpet' : thinking ? 'sit' : 'stand';
     if (mode !== 'peek') x = clamp(x);
     if (mode === 'peek') pose = 'stand', mode = 'walk', x = clamp(x);
   } else {
     const quiet = now - lastActivity;
-    if (quiet > SLEEP_AFTER_MS && (mode === 'walk' || mode === 'rest')) mode = 'sleep';
+    if (quiet > SLEEP_AFTER_MS && (mode === 'walk' || mode === 'rest' || mode === 'parked')) mode = 'sleep';
 
     if (mode === 'sleep') {
       pose = 'sleep';
@@ -99,6 +118,12 @@ function frame(now) {
         dir = edge < 0 ? 1 : -1;                         // peeking out of the edge, towards the screen
         x = edge < 0 ? -PEEK_INSET : W - (WIDTH - PEEK_INSET);
         pose = 'peek';
+      }
+    } else if (mode === 'parked') {
+      pose = restPose;
+      if (now > until) {                                 // shift her weight now and then
+        restPose = Math.random() < 0.5 ? 'sit' : 'stand';
+        until = now + 6000 + Math.random() * 12000;
       }
     } else if (mode === 'rest') {
       pose = restPose;
@@ -120,7 +145,7 @@ function frame(now) {
     }
   }
 
-  elephant.className = `elephant pose-${pose}${dir < 0 ? ' facing-left' : ''}${elephant.classList.contains('talking') ? ' talking' : ''}${elephant.classList.contains('hop') ? ' hop' : ''}`;
+  elephant.className = `elephant pose-${pose}${dir < 0 ? ' facing-left' : ''}${elephant.classList.contains('talking') ? ' talking' : ''}${elephant.classList.contains('hop') ? ' hop' : ''}${drag && drag.moved ? ' held' : ''}`;
   elephant.style.transform = `translateX(${x}px)`;
   if (bubbleOpen) placeBubble();
   requestAnimationFrame(frame);
@@ -146,6 +171,8 @@ function showBubble({ text, mood = 'happy', actions = [], isThinking = false }) 
   chatForm.classList.toggle('is-hidden', !chatOpen);
   bubbleOpen = true;
   placeBubble();
+  bubbleText.scrollTop = 0;
+  markOverflow();
   if (!isThinking) {
     if (mood === 'happy') trumpetUntil = performance.now() + 1600;
     elephant.classList.remove('talking');
@@ -155,6 +182,14 @@ function showBubble({ text, mood = 'happy', actions = [], isThinking = false }) 
   clearTimeout(hideTimer);
   if (!isThinking && !chatOpen) hideTimer = setTimeout(hideUnlessHovered, actions.length ? 30000 : 15000);
 }
+
+// A reply too long for the bubble scrolls; the fade at the bottom says there
+// is more, and goes away once you have scrolled to the end.
+function markOverflow() {
+  const more = bubbleText.scrollHeight - bubbleText.scrollTop - bubbleText.clientHeight > 2;
+  bubbleText.classList.toggle('has-more', more);
+}
+bubbleText.addEventListener('scroll', markOverflow);
 
 function actionButton(action) {
   const button = document.createElement('button');
@@ -227,6 +262,12 @@ window.pet.onLeave(() => {
   dir = x + WIDTH / 2 < window.innerWidth / 2 ? -1 : 1;  // out by the nearer side
 });
 
+window.pet.onUnpark(() => {
+  parked = false;
+  if (mode === 'parked' || mode === 'sleep') mode = 'walk';
+  wake();
+});
+
 window.pet.onReturn(() => {
   elephant.classList.remove('gone');
   x = -WIDTH;
@@ -240,10 +281,58 @@ bubble.querySelector('.bubble-close').addEventListener('click', hideBubble);
 // The window lets clicks through except over the elephant and the bubble.
 for (const el of [elephant, bubble]) {
   el.addEventListener('mouseenter', () => { hovering = true; wake(); window.pet.hover(true); });
-  el.addEventListener('mouseleave', () => { hovering = false; window.pet.hover(false); });
+  // Mid-drag the mouse can slip off her for a frame; keep the window
+  // catching the mouse until the button is let go.
+  el.addEventListener('mouseleave', () => { hovering = false; if (!drag) window.pet.hover(false); });
 }
 
+// ---- Dragging ----
+// Five pixels of movement with the button down makes it a drag. Screen
+// coordinates, because the window itself moves up and down under the mouse.
+const DRAG_THRESHOLD = 5;
+
+elephant.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || mode === 'leaving' || mode === 'gone' || mode === 'entering') return;
+  drag = { id: event.pointerId, sx: event.screenX, sy: event.screenY, x0: x, moved: false };
+  elephant.setPointerCapture(event.pointerId);
+});
+
+elephant.addEventListener('pointermove', (event) => {
+  if (!drag || event.pointerId !== drag.id) return;
+  const dx = event.screenX - drag.sx;
+  const dy = event.screenY - drag.sy;
+  if (!drag.moved) {
+    if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    drag.moved = true;
+    drag.x0 = clamp(drag.x0);                            // a peek sits partly off-screen
+    wake();
+    mode = 'parked';
+    window.pet.dragStart();
+  }
+  x = clamp(drag.x0 + dx);
+  window.pet.dragMove(dy);
+});
+
+function endDrag(event) {
+  if (!drag || event.pointerId !== drag.id) return;
+  const moved = drag.moved;
+  drag = null;
+  if (moved) {
+    parked = true;
+    parkedX = x;
+    mode = 'parked';
+    restPose = 'stand';
+    until = performance.now() + 4000;
+    suppressClick = true;
+    window.pet.dragEnd(x);
+  }
+  if (!hovering) window.pet.hover(false);
+}
+elephant.addEventListener('pointerup', endDrag);
+elephant.addEventListener('pointercancel', endDrag);
+
 elephant.addEventListener('click', () => {
+  if (suppressClick) { suppressClick = false; return; }
   if (mode === 'leaving' || mode === 'gone') return;
   wake();
   elephant.classList.remove('hop');

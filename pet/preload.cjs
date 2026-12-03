@@ -13,6 +13,12 @@ contextBridge.exposeInMainWorld('pet', {
   onConfig: (fn) => ipcRenderer.on('pet:config', (_e, config) => fn(config)),
   onLeave: (fn) => ipcRenderer.on('pet:leave', () => fn()),
   onReturn: (fn) => ipcRenderer.on('pet:return', () => fn()),
+  // Dragging her: the renderer moves her along the strip, the main process
+  // moves the strip up and down (dy in screen pixels since the drag began).
+  dragStart: () => ipcRenderer.send('pet:drag-start'),
+  dragMove: (dy) => ipcRenderer.send('pet:drag-move', Number(dy) || 0),
+  dragEnd: (x) => ipcRenderer.send('pet:drag-end', Number(x) || 0),
+  onUnpark: (fn) => ipcRenderer.on('pet:unpark', () => fn()),
   setKey: (key) => ipcRenderer.invoke('key:set', key),
   clearKey: () => ipcRenderer.invoke('key:clear'),
 });
